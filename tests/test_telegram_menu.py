@@ -24,8 +24,9 @@ def _callback_datas(markup):
 
 def test_main_menu_has_every_tool_plus_developer():
     datas = _callback_datas(main_menu_keyboard())
-    for tool in ("check", "ssl", "headers", "port", "scrape", "osint",
-                 "export", "monitor", "developer"):
+    for tool in ("check", "ssl", "headers", "port", "ping", "ipinfo",
+                 "scrape", "osint", "password", "export", "monitor",
+                 "developer", "help", "share"):
         assert f"menu:{tool}" in datas, tool
 
 
@@ -55,7 +56,8 @@ def test_developer_card_has_name_and_credit():
 
 
 def test_every_menu_tool_has_prompt_and_handler():
-    for tool in ("check", "ssl", "headers", "port", "scrape", "osint"):
+    for tool in ("check", "ssl", "headers", "port", "ping", "ipinfo",
+                 "scrape", "osint", "password"):
         assert tool in PROMPTS, tool
         assert tool in _TOOL_HANDLERS, tool
     assert "monitor_add" in PROMPTS and "monitor_remove" in PROMPTS

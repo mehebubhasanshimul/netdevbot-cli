@@ -17,7 +17,10 @@
 - **HTTP security headers check** — grades HSTS, CSP, X-Frame-Options and more, with a score.
 - **SSL certificate expiry checker** — issuer, validity window, days remaining, `valid / expiring_soon / expired` status.
 - **Authorized port / service availability checker** — single lightweight TCP connect, with an authorized-use warning. No ranges, no payloads.
-- **Public OSINT collector** — username public-profile existence check across ~17 major sites (GitHub, GitLab, Reddit, YouTube, TikTok, Instagram, X, Twitch, Spotify, Steam, Pinterest, Medium, Telegram, LinkedIn, Hacker News, Dribbble, Behance) + domain metadata aggregator (DNS + WHOIS + SSL + headers in one document).
+- **Public OSINT collector** — username public-profile existence check across **400+ sites** (bundled from the MIT-licensed sherlock-project site list) with concurrent checks, per-site timeout and an overall cap + domain metadata aggregator (DNS + WHOIS + SSL + headers in one document).
+- **Ping probe** — TCP latency to a host:port (min/avg/max + packet loss, several attempts).
+- **IP geolocation** — country, city, ISP, ASN and timezone via ipwho.is (keyless).
+- **Password generator** — strong local passwords, fully offline (nothing leaves the device).
 
 ### 2. Developer Utilities
 - **Clean web metadata / article scraper** — `httpx` + `BeautifulSoup4`: title, meta tags, headings, links, readable article text. Exports to **JSON / CSV / Markdown**.
@@ -25,7 +28,9 @@
 - **Environment & config validator** — `.env` based config, input validation (domain / URL / IP / username / port) and per-user rate limiting.
 
 ### 3. Telegram Bot Controller & Alert System
-- Run the **exact same modules remotely** via bot commands: `/check`, `/ssl`, `/headers`, `/port`, `/scrape`, `/osint`, `/export`, `/monitor`.
+- Run the **exact same modules remotely** via bot commands: `/check`, `/ssl`, `/headers`, `/port`, `/ping`, `/ipinfo`, `/scrape`, `/osint`, `/password`, `/export`, `/monitor`.
+- **Button menu, no typing needed** — `/start` shows the tools grouped in sections (🛡️ Diagnostics / 🧰 Utilities / 🤖 Bot). Tap a tool, type the target however you like (a link, a bare domain, `host:port`, `@username`) — the bot normalises it. Plus 📣 Share and ❓ Help buttons.
+- **Public bot** — anyone can use it; there is no channel-join or share gate.
 - **Automated uptime monitor** — watches your websites and sends an instant Telegram alert when one goes down or comes back online.
 
 ---
@@ -46,13 +51,17 @@ NetDevBot-CLI/
 │   ├── sslcheck.py          # SSL/TLS certificate expiry
 │   ├── headers.py           # HTTP security headers check
 │   ├── portcheck.py         # authorized port availability checker
-│   ├── osint.py             # username profile check + domain aggregator
+│   ├── pingcheck.py         # TCP latency probe (min/avg/max + loss)
+│   ├── ipinfo.py            # IP geolocation via ipwho.is (keyless)
+│   ├── password.py          # offline strong password generator
+│   ├── osint.py             # username profile check (400+ sites) + domain aggregator
+│   ├── osint_sites.json     # 478 public profile URL templates (sherlock-project, MIT)
 │   ├── scraper.py           # web metadata / article scraper
 │   ├── storage.py           # SQLite + JSON storage, report generator
 │   └── monitor.py           # async uptime monitor
 ├── bot/
 │   ├── __init__.py
-│   ├── handlers.py          # /start /check /ssl /headers /port /scrape /osint /export /monitor
+│   ├── handlers.py          # /start /check /ssl /headers /port /ping /ipinfo /scrape /osint /password /export /monitor /help
 │   └── runner.py            # bot startup + background monitor loop
 ├── utils/
 │   ├── __init__.py
@@ -147,12 +156,20 @@ with links to the live projects. Slash commands still work too:
 | `/ssl example.com` | SSL certificate expiry |
 | `/headers https://example.com` | Security headers score |
 | `/port example.com 443` | Authorized port check |
+| `/ping example.com 443` | TCP latency (min/avg/max + loss) |
+| `/ipinfo 8.8.8.8` | IP geolocation + network info |
 | `/scrape https://example.com` | Scrape page, save JSON + Markdown |
-| `/osint someusername` | Public profile existence check |
+| `/osint someusername` | Public profile existence check (400+ sites) |
+| `/password 16` | Strong password (offline, default 16 chars) |
+| `/help` | How to use the bot |
 | `/export` | Export stored results |
 | `/monitor add https://example.com` | Watch a site for downtime |
 | `/monitor list` | Show watched sites |
 | `/monitor remove https://example.com` | Stop watching a site |
+
+**Input is lenient:** type a full link, a bare domain, `host:port`,
+`host port` or `@username` — the bot normalises it. A wrong input gets
+a Bengali hint box showing the accepted formats, never just "Usage:".
 
 ---
 

@@ -12,12 +12,23 @@ No typing needed: /start shows an inline button menu. Tapping a tool
 button asks for the target (just type the domain / URL / username —
 no slash command), and the result comes back in a box with a
 "Back to Menu" button. ``on_button`` / ``on_text`` implement that flow.
+
+Input is lenient on purpose: a URL, a bare domain, ``host:port``,
+``@username`` and similar everyday forms are all accepted — the bot
+normalises them instead of answering with a bare "Usage:" line. A
+wrong input gets a Bengali hint box and the bot waits for a retry
+(no need to tap the button again).
+
+This is a PUBLIC bot: anyone can use it, no channel join or share
+gate anywhere.
 """
 
 from __future__ import annotations
 
 import asyncio
+import re
 import textwrap
+from urllib.parse import quote
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
@@ -25,16 +36,21 @@ from telegram.ext import ContextTypes
 from core.config import PROJECT_NAME, SETTINGS, VERSION
 from core.ratelimit import BOT_LIMITER
 from core.validate import (
+    extract_host,
     is_valid_domain,
     is_valid_ip,
     is_valid_port,
-    is_valid_url,
     is_valid_username,
-    normalize_domain,
+    normalize_url_input,
+    normalize_username_input,
+    parse_host_port,
 )
 from modules.dnsinfo import dns_lookup, whois_lookup
 from modules.headers import headers_check
-from modules.osint import username_osint
+from modules.ipinfo import ip_info
+from modules.osint import osint_summary_lines, username_osint_async
+from modules.password import DEFAULT_LENGTH, MAX_LENGTH, MIN_LENGTH, generate_password
+from modules.pingcheck import ping_check
 from modules.portcheck import AUTHORIZED_USE_NOTICE, port_check
 from modules.scraper import scrape_url
 from modules.sslcheck import ssl_check
@@ -44,6 +60,7 @@ from utils.output import export_json, export_markdown, slugify, utc_now_iso
 
 CREDIT_NAME = "MEHEBUB HASAN SHIMUL"
 BOX_W = 38  # inner content width of the result box
+MAX_OSINT_SHOWN = 20  # found profiles listed in one Telegram message
 
 
 def tg_box(title: str, lines: list[str], credit: bool = True) -> str:
@@ -74,6 +91,13 @@ def tg_box(title: str, lines: list[str], credit: bool = True) -> str:
     return "\n".join(out)
 
 
+def _hint_box(title: str, formats: list[str]) -> str:
+    """Bengali hint box: what the bot expected, with accepted formats."""
+    lines = ["❌ ইনপুট ঠিক নয় — এভাবে লিখো:", ""]
+    lines += [f"• {fmt}" for fmt in formats]
+    return tg_box(title, lines)
+
+
 # Animated boot sequence for /start: one message, edited frame by frame.
 WELCOME_FRAMES = [
     "⚡ *NETDEVBOT-CLI*\n\n▓░░░░░░░░░ 10%\n`Booting systems…`",
@@ -93,14 +117,27 @@ def welcome_box() -> str:
         "👇 নিচের বাটন চাপলেই চলবে —",
         "কমান্ড টাইপ করতে হবে না।",
         "",
+        "🛡️ ডায়াগনস্টিকস",
+        "🔍 Check · 🔒 SSL · 🛡️ Headers",
+        "🔌 Port · 📶 Ping · 🌍 IP তথ্য",
+        "🧰 ইউটিলিটি",
+        "📰 Scrape · 🧑‍💻 OSINT · 🔐 পাসওয়ার্ড",
+        "📦 Export · 📡 Monitor",
+        "🤖 বট",
+        "📣 শেয়ার · ❓ হেল্প",
+        "",
         "/check <domain> — DNS + WHOIS",
         "/ssl <domain> — SSL expiry",
         "/headers <url> — security headers",
         "/port <host> <port> — port check",
+        "/ping <host> <port> — latency",
+        "/ipinfo <ip/domain> — IP location",
         "/scrape <url> — page metadata",
-        "/osint <username> — profile check",
+        "/osint <username> — 400+ sites",
+        "/password [length] — strong password",
         "/export — export saved results",
         "/monitor — watch sites for downtime",
+        "/help — how to use this bot",
         "",
         "⚠️ Authorized & educational use",
         "only. Check only targets you own",
@@ -108,21 +145,63 @@ def welcome_box() -> str:
     ])
 
 
+def help_card() -> str:
+    """How-to-use card: the button flow, accepted input, tool list."""
+    return tg_box("❓ হেল্প — কীভাবে ব্যবহার করবে", [
+        "১. /start চাপো — বাটন মেনু আসবে",
+        "২. টুলের বাটন চাপো",
+        "৩. চাওয়া তথ্যটা লিখো — ডোমেইন,",
+        "   URL, ইউজারনেম বা হোস্ট পোর্ট",
+        "৪. রেজাল্ট বক্সে আসবে — ⬅️ চাপলে",
+        "   আবার মেনুতে ফিরবে।",
+        "",
+        "✅ যেভাবেই লিখো চলবে:",
+        "• লিংক: https://example.com",
+        "• শুধু ডোমেইন: example.com",
+        "• পোর্ট: example.com 443",
+        "  বা example.com:443",
+        "• ইউজারনেম: name / @name",
+        "",
+        "🔍 Check — DNS + WHOIS",
+        "🔒 SSL — সার্টিফিকেটের মেয়াদ",
+        "🛡️ Headers — সিকিউরিটি হেডার",
+        "🔌 Port — পোর্ট খোলা কি না",
+        "📶 Ping — ল্যাটেন্সি min/avg/max",
+        "🌍 IP তথ্য — দেশ, শহর, ISP",
+        "📰 Scrape — পেজের তথ্য",
+        "🧑‍💻 OSINT — ৪০০+ সাইটে ইউজারনেম",
+        "🔐 পাসওয়ার্ড — শক্তিশালী পাসওয়ার্ড",
+        "📦 Export — রেজাল্ট ডাউনলোড",
+        "📡 Monitor — সাইট ডাউন হলে অ্যালার্ট",
+        "",
+        "⚠️ শুধু নিজের বা অনুমতি পাওয়া",
+        "টার্গেটই চেক করো।",
+    ])
+
+
 # ---------------------------------------------------------------------------
-# Inline button menu (no slash commands needed)
+# Inline button menu (no slash commands needed), grouped by section
 # ---------------------------------------------------------------------------
 
 def main_menu_keyboard() -> InlineKeyboardMarkup:
-    """Main menu: every tool as a tappable button."""
+    """Main menu: every tool as a tappable button, grouped by section."""
     return InlineKeyboardMarkup([
+        # 🛡️ Diagnostics
         [InlineKeyboardButton("🔍 Check Domain", callback_data="menu:check"),
          InlineKeyboardButton("🔒 SSL Check", callback_data="menu:ssl")],
         [InlineKeyboardButton("🛡️ Headers", callback_data="menu:headers"),
          InlineKeyboardButton("🔌 Port Check", callback_data="menu:port")],
+        [InlineKeyboardButton("📶 Ping", callback_data="menu:ping"),
+         InlineKeyboardButton("🌍 IP তথ্য", callback_data="menu:ipinfo")],
+        # 🧰 Utilities
         [InlineKeyboardButton("📰 Scrape Page", callback_data="menu:scrape"),
          InlineKeyboardButton("🧑‍💻 OSINT", callback_data="menu:osint")],
-        [InlineKeyboardButton("📦 Export", callback_data="menu:export"),
-         InlineKeyboardButton("📡 Monitor", callback_data="menu:monitor")],
+        [InlineKeyboardButton("🔐 পাসওয়ার্ড", callback_data="menu:password"),
+         InlineKeyboardButton("📦 Export", callback_data="menu:export")],
+        [InlineKeyboardButton("📡 Monitor", callback_data="menu:monitor"),
+         InlineKeyboardButton("❓ হেল্প", callback_data="menu:help")],
+        # 🤖 Bot
+        [InlineKeyboardButton("📣 বট শেয়ার করো", callback_data="menu:share")],
         [InlineKeyboardButton("👨‍💻 Developer", callback_data="menu:developer")],
     ])
 
@@ -179,12 +258,15 @@ def developer_card() -> str:
 # Tool key -> prompt shown after tapping its button. The user then just
 # types the target (domain / URL / username) — no slash command.
 PROMPTS = {
-    "check": "🔍 *Check Domain*\n\nডোমেইন লিখো (যেমন: `example.com`)",
-    "ssl": "🔒 *SSL Check*\n\nডোমেইন লিখো (যেমন: `example.com`)",
+    "check": "🔍 *Check Domain*\n\nডোমেইন বা লিংক লিখো (যেমন: `example.com`)",
+    "ssl": "🔒 *SSL Check*\n\nডোমেইন বা লিংক লিখো (যেমন: `example.com`)",
     "headers": "🛡️ *Security Headers*\n\nURL লিখো (যেমন: `https://example.com`)",
-    "port": "🔌 *Port Check*\n\nহোস্ট আর পোর্ট লিখো (যেমন: `example.com 443`)",
+    "port": "🔌 *Port Check*\n\nহোস্ট আর পোর্ট লিখো (যেমন: `example.com 443` / `example.com:443`)",
+    "ping": "📶 *Ping*\n\nহোস্ট আর পোর্ট লিখো (যেমন: `example.com 443`)",
+    "ipinfo": "🌍 *IP তথ্য*\n\nIP বা ডোমেইন লিখো (যেমন: `8.8.8.8` / `example.com`)",
     "scrape": "📰 *Scrape Page*\n\nURL লিখো (যেমন: `https://example.com`)",
-    "osint": "🧑‍💻 *OSINT*\n\nইউজারনেম লিখো (যেমন: `someusername`)",
+    "osint": "🧑‍💻 *OSINT*\n\nইউজারনেম লিখো (যেমন: `someusername` / `@someusername`)",
+    "password": "🔐 *পাসওয়ার্ড জেনারেটর*\n\nকত অক্ষর চাই? (যেমন: `16` — ৪ থেকে ৬৪)",
     "monitor_add": "📡 *Monitor — Add Site*\n\nURL লিখো (যেমন: `https://example.com`)",
     "monitor_remove": "📡 *Monitor — Remove Site*\n\nURL লিখো (যেমন: `https://example.com`)",
 }
@@ -209,8 +291,63 @@ async def _reply(update: Update, text: str,
 
 
 async def _run_blocking(func, *args):
-    """Run a sync module function without blocking the bot loop."""
-    return await asyncio.to_thread(func, *args)
+    """Run a module function without blocking the bot loop.
+
+    Accepts sync functions (run in a thread) as well as async ones
+    (awaited directly) — tests use async fakes for the same hooks.
+    """
+    if asyncio.iscoroutinefunction(func):
+        return await func(*args)
+    result = await asyncio.to_thread(func, *args)
+    if asyncio.iscoroutine(result):
+        return await result
+    return result
+
+
+def normalize_button_input(tool: str, text: str) -> tuple[list[str] | None, list[str] | None]:
+    """Normalise free-form button input into slash-command tokens.
+
+    Accepts URLs, bare domains, ``host:port``, ``@username`` and similar
+    everyday forms. Returns ``(tokens, None)`` on success, or
+    ``(None, accepted-format examples)`` when the input cannot be parsed.
+    """
+    if tool in ("check", "ssl"):
+        host = extract_host(text)
+        if is_valid_domain(host) or is_valid_ip(host):
+            return [host], None
+        return None, ["example.com", "https://example.com", "sub.example.com"]
+    if tool in ("headers", "scrape"):
+        url = normalize_url_input(text)
+        if url:
+            return [url], None
+        return None, ["https://example.com", "http://example.com", "example.com"]
+    if tool in ("port", "ping"):
+        parsed = parse_host_port(text)
+        if parsed:
+            host, port = parsed
+            return [host, str(port)], None
+        return None, ["example.com 443", "example.com:443", "https://example.com"]
+    if tool == "osint":
+        username = normalize_username_input(text)
+        if is_valid_username(username):
+            return [username], None
+        return None, ["someusername", "@someusername"]
+    if tool == "ipinfo":
+        host = extract_host(text)
+        if is_valid_domain(host) or is_valid_ip(host):
+            return [host], None
+        return None, ["8.8.8.8", "example.com", "1.1.1.1"]
+    if tool == "password":
+        match = re.search(r"\d+", text)
+        if match and MIN_LENGTH <= int(match.group()) <= MAX_LENGTH:
+            return [match.group()], None
+        return None, ["16", "24", "32"]
+    if tool in ("monitor_add", "monitor_remove"):
+        url = normalize_url_input(text)
+        if url:
+            return [url], None
+        return None, ["https://example.com", "example.com"]
+    return None, None
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -234,6 +371,11 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await _reply(update, welcome_box(), markup=main_menu_keyboard())
 
 
+async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /help: how-to-use card + main menu."""
+    await _reply(update, help_card(), markup=main_menu_keyboard())
+
+
 async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle every inline-button tap (menu, monitor, developer, back)."""
     query = update.callback_query
@@ -252,6 +394,39 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if data == "menu:developer":
         context.user_data.pop("awaiting", None)
         await edit(developer_card(), developer_keyboard())
+        return
+    if data == "menu:help":
+        context.user_data.pop("awaiting", None)
+        await edit(help_card(), back_keyboard())
+        return
+    if data == "menu:share":
+        context.user_data.pop("awaiting", None)
+        username = (context.bot.username or "").lstrip("@")
+        if username:
+            link = f"https://t.me/{username}"
+            share_url = (
+                "https://t.me/share/url?url=" + quote(link, safe="") +
+                "&text=" + quote(
+                    "NetDevBot-CLI — ফ্রি নেটওয়ার্ক টুলস বট (DNS, SSL, "
+                    "OSINT, পাসওয়ার্ড আরো অনেক কিছু)", safe="")
+            )
+            markup = InlineKeyboardMarkup([
+                [InlineKeyboardButton("📣 Telegram-এ শেয়ার করো", url=share_url)],
+                [InlineKeyboardButton("⬅️ Back to Menu", callback_data="menu:main")],
+            ])
+            await edit(tg_box("📣 বট শেয়ার করো", [
+                "বন্ধুদের সাথে বটটা শেয়ার করো:",
+                "",
+                link,
+                "",
+                "নিচের বাটন চাপলেই শেয়ার",
+                "উইন্ডো খুলবে।",
+            ]), markup)
+        else:
+            await edit(tg_box("📣 বট শেয়ার করো", [
+                "বটের ইউজারনেম পাওয়া যায়নি।",
+                "আবার চেষ্টা করো।",
+            ]), back_keyboard())
         return
     if data == "menu:monitor":
         context.user_data.pop("awaiting", None)
@@ -289,7 +464,11 @@ async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
 
 
 async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handle plain text: the target for the tool chosen via button."""
+    """Handle plain text: the target for the tool chosen via button.
+
+    The ``awaiting`` state is cleared only after the input parses —
+    a wrong input keeps the prompt, so the user can simply retry.
+    """
     tool = context.user_data.get("awaiting")
     if not tool:
         await _reply(
@@ -301,38 +480,53 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     text = (update.message.text or "").strip()
     if not text:
         return
-    context.user_data.pop("awaiting", None)
 
     # Monitor add/remove are instant local ops — no working animation.
     if tool in ("monitor_add", "monitor_remove"):
-        if not is_valid_url(text):
-            await _reply(update, "❌ Invalid URL.")
+        url = normalize_url_input(text)
+        if not url:
+            await _reply(
+                update,
+                _hint_box("📡 Monitor", ["https://example.com", "example.com"]),
+                markup=back_keyboard(),
+            )
             return
+        context.user_data.pop("awaiting", None)
         if tool == "monitor_add":
-            if text in MONITOR_URLS:
-                await _reply(update, f"`{text}` is already monitored.")
+            if url in MONITOR_URLS:
+                await _reply(update, f"`{url}` is already monitored.")
                 return
-            MONITOR_URLS.append(text)
+            MONITOR_URLS.append(url)
             await _reply(update, tg_box("📡 Monitor", [
-                f"Now monitoring {text}",
+                f"Now monitoring {url}",
                 f"Checks every {SETTINGS.monitor_interval}s.",
             ]), markup=back_keyboard())
         else:
-            if text in MONITOR_URLS:
-                MONITOR_URLS.remove(text)
+            if url in MONITOR_URLS:
+                MONITOR_URLS.remove(url)
                 await _reply(update, tg_box(
-                    "📡 Monitor", [f"Stopped monitoring {text}."]),
+                    "📡 Monitor", [f"Stopped monitoring {url}."]),
                     markup=back_keyboard())
             else:
-                await _reply(update, f"`{text}` is not in the monitor list.")
+                await _reply(update, f"`{url}` is not in the monitor list.")
         return
 
     # Diagnostic tools: short animated "working" message, then the result.
     handler = _TOOL_HANDLERS.get(tool)
     if handler is None:
+        context.user_data.pop("awaiting", None)
         await _reply(update, "❌ Unknown tool. Pick one from the menu.",
                      markup=main_menu_keyboard())
         return
+    tokens, formats = normalize_button_input(tool, text)
+    if tokens is None:
+        await _reply(
+            update,
+            _hint_box("❓ ইনপুট", formats or ["example.com"]),
+            markup=back_keyboard(),
+        )
+        return
+    context.user_data.pop("awaiting", None)
     working = await update.message.reply_text(
         "⚙️ *Working…*\n\n▓░░░░░░░░░ 10%", parse_mode="Markdown"
     )
@@ -344,7 +538,7 @@ async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             )
         except Exception as exc:  # noqa: BLE001 — animation is best-effort
             log.debug("Working-animation edit failed: %s", exc)
-        context.args = text.split()
+        context.args = tokens
         await handler(update, context)
     finally:
         try:
@@ -359,28 +553,33 @@ async def check_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await _reply(update, err)
         return
     if not context.args:
-        await _reply(update, "Usage: `/check example.com`")
+        await _reply(update, _hint_box(
+            "🔍 Check Domain", ["example.com", "https://example.com"]),
+            markup=back_keyboard())
         return
-    domain = normalize_domain(context.args[0])
-    if not is_valid_domain(domain):
-        await _reply(update, "❌ Invalid domain name.")
+    domain = extract_host(context.args[0])
+    if not (is_valid_domain(domain) or is_valid_ip(domain)):
+        await _reply(update, _hint_box(
+            "🔍 Check Domain", ["example.com", "https://example.com"]),
+            markup=back_keyboard())
         return
     dns = await _run_blocking(dns_lookup, domain)
     whois = await _run_blocking(whois_lookup, domain)
     save_result("dns", domain, {"dns": dns, "whois": whois})
     lines = []
     for rtype, values in dns["records"].items():
-        lines.append(f"{rtype}: " + (", ".join(values) if values else "—"))
+        lines.append(
+            f"{rtype}: " + (", ".join(values) if values else "কোনো রেকর্ড নেই"))
     lines.append("")
-    lines.append(f"Registrar: {whois.get('registrar') or '—'}")
-    lines.append(f"Created: {whois.get('created') or '—'}")
-    lines.append(f"Expires: {whois.get('expires') or '—'}")
+    lines.append(f"Registrar: {whois.get('registrar') or 'পাওয়া যায়নি'}")
+    lines.append(f"Created: {whois.get('created') or 'পাওয়া যায়নি'}")
+    lines.append(f"Expires: {whois.get('expires') or 'পাওয়া যায়নি'}")
     if dns.get("error"):
         lines.append("")
-        lines.append(f"⚠️ {dns['error']}")
+        lines.append(f"⚠️ DNS: {dns['error']}")
     if whois.get("error"):
         lines.append("")
-        lines.append(f"⚠️ {whois['error']}")
+        lines.append(f"⚠️ WHOIS: {whois['error']}")
     await _reply(update, tg_box(f"🔍 DNS + WHOIS — {domain}", lines),
                  markup=back_keyboard())
 
@@ -391,26 +590,35 @@ async def ssl_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         await _reply(update, err)
         return
     if not context.args:
-        await _reply(update, "Usage: `/ssl example.com`")
+        await _reply(update, _hint_box(
+            "🔒 SSL Check", ["example.com", "https://example.com"]),
+            markup=back_keyboard())
         return
-    domain = normalize_domain(context.args[0])
-    if not is_valid_domain(domain):
-        await _reply(update, "❌ Invalid domain name.")
+    domain = extract_host(context.args[0])
+    if not (is_valid_domain(domain) or is_valid_ip(domain)):
+        await _reply(update, _hint_box(
+            "🔒 SSL Check", ["example.com", "https://example.com"]),
+            markup=back_keyboard())
         return
     result = await _run_blocking(ssl_check, domain)
     save_result("ssl", domain, result)
     if result.get("error"):
-        await _reply(update, f"❌ {result['error']}")
+        await _reply(update, tg_box(f"❌ SSL — {domain}", [
+            result["error"],
+            "",
+            "কারণ হতে পারে: সাইট ডাউন, পোর্ট",
+            "443 বন্ধ, বা সার্টিফিকেট নেই।",
+        ]), markup=back_keyboard())
         return
     emoji = {"valid": "✅", "expiring_soon": "⚠️", "expired": "⛔"}.get(
         result["status"], "❓"
     )
     await _reply(update, tg_box(f"{emoji} SSL — {domain}", [
         f"Status: {result['status']}",
-        f"Issuer: {result['issuer']}",
+        f"Issuer: {result['issuer'] or 'পাওয়া যায়নি'}",
         f"Valid until: {result['not_after']}",
         f"Days remaining: {result['days_remaining']}",
-        f"SANs: {', '.join(result['san']) or '—'}",
+        f"SANs: {', '.join(result['san']) or 'নেই'}",
     ]), markup=back_keyboard())
 
 
@@ -420,19 +628,32 @@ async def headers_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await _reply(update, err)
         return
     if not context.args:
-        await _reply(update, "Usage: `/headers https://example.com`")
+        await _reply(update, _hint_box(
+            "🛡️ Security Headers",
+            ["https://example.com", "http://example.com", "example.com"]),
+            markup=back_keyboard())
         return
-    url = context.args[0]
-    if not is_valid_url(url):
-        await _reply(update, "❌ Invalid URL (must start with http:// or https://).")
+    url = normalize_url_input(context.args[0])
+    if not url:
+        await _reply(update, _hint_box(
+            "🛡️ Security Headers",
+            ["https://example.com", "http://example.com", "example.com"]),
+            markup=back_keyboard())
         return
     result = await _run_blocking(headers_check, url)
     save_result("headers", url, result)
     if result.get("error"):
-        await _reply(update, f"❌ {result['error']}")
+        await _reply(update, tg_box("❌ Security headers", [
+            f"URL: {url}",
+            "",
+            result["error"],
+        ]), markup=back_keyboard())
         return
     lines = [
-        f"Score: {result['score']} ({result['score_percent']}%)",
+        f"URL: {result['url']}",
+        f"স্ট্যাটাস: {result['status_code']}",
+        f"সার্ভার: {result['server'] or 'পাওয়া যায়নি'}",
+        f"স্কোর: {result['score']} ({result['score_percent']}%)",
         "",
     ]
     for header, info in result["headers"].items():
@@ -442,28 +663,44 @@ async def headers_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                  markup=back_keyboard())
 
 
+def _parse_port_args(args: list[str]) -> tuple[str, int] | None:
+    """Lenient host/port parsing for /port and /ping (slash + button)."""
+    if not args:
+        return None
+    if len(args) == 1:
+        return parse_host_port(args[0])
+    if len(args) == 2:
+        host = extract_host(args[0])
+        if not is_valid_port(args[1]):
+            return None
+        if not (is_valid_domain(host) or is_valid_ip(host)):
+            return None
+        return host, int(args[1])
+    return None
+
+
 async def port_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle /port <host> <port>: authorized availability check."""
     if (err := _rate_limited(update)) is not None:
         await _reply(update, err)
         return
-    if len(context.args) != 2:
-        await _reply(update, "Usage: `/port example.com 443`")
+    parsed = _parse_port_args(context.args)
+    if parsed is None:
+        await _reply(update, _hint_box(
+            "🔌 Port Check",
+            ["example.com 443", "example.com:443", "https://example.com"]),
+            markup=back_keyboard())
         return
-    host, port_raw = context.args
-    if not is_valid_port(port_raw):
-        await _reply(update, "❌ Invalid port (1-65535).")
-        return
-    if not (is_valid_domain(host) or is_valid_ip(host)):
-        await _reply(update, "❌ Invalid host.")
-        return
-    result = await _run_blocking(port_check, host, int(port_raw))
-    save_result("port", f"{host}:{port_raw}", result)
+    host, port = parsed
+    result = await _run_blocking(port_check, host, port)
+    save_result("port", f"{host}:{port}", result)
     if result.get("error"):
-        await _reply(update, f"❌ {result['error']}")
+        await _reply(update, tg_box(f"❌ Port — {host}:{port}", [
+            result["error"],
+        ]), markup=back_keyboard())
         return
-    state = "🟢 OPEN" if result["open"] else "🔴 CLOSED"
-    await _reply(update, tg_box(f"{state} {result['host']}:{result['port']}", [
+    state = "🟢 খোলা" if result["open"] else "🔴 বন্ধ"
+    await _reply(update, tg_box(f"{state} — {result['host']}:{result['port']}", [
         f"Service: {result['service']}",
         f"IP: {result['ip']}",
         f"Latency: {result['latency_ms']} ms",
@@ -472,21 +709,106 @@ async def port_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     ]), markup=back_keyboard())
 
 
+async def ping_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /ping <host> <port>: TCP latency (min/avg/max + loss)."""
+    if (err := _rate_limited(update)) is not None:
+        await _reply(update, err)
+        return
+    parsed = _parse_port_args(context.args)
+    if parsed is None:
+        await _reply(update, _hint_box(
+            "📶 Ping",
+            ["example.com 443", "example.com:443", "8.8.8.8 53"]),
+            markup=back_keyboard())
+        return
+    host, port = parsed
+    result = await _run_blocking(ping_check, host, port)
+    save_result("ping", f"{host}:{port}", result)
+    if result.get("error"):
+        await _reply(update, tg_box(f"❌ Ping — {host}:{port}", [
+            result["error"],
+        ]), markup=back_keyboard())
+        return
+    state = "🟢 পৌঁছানো গেছে" if result["reachable"] else "🔴 পৌঁছানো যায়নি"
+    await _reply(update, tg_box(f"{state} {result['host']}:{result['port']}", [
+        f"Service: {result['service']}",
+        f"IP: {result['ip']}",
+        f"Sent: {result['sent']}  ·  Received: {result['received']}",
+        f"Loss: {result['loss_percent']}%",
+        f"Min: {result['min_ms']} ms",
+        f"Avg: {result['avg_ms']} ms",
+        f"Max: {result['max_ms']} ms",
+        "",
+        AUTHORIZED_USE_NOTICE,
+    ]), markup=back_keyboard())
+
+
+async def ipinfo_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /ipinfo <ip/domain>: geolocation + network info."""
+    if (err := _rate_limited(update)) is not None:
+        await _reply(update, err)
+        return
+    if not context.args:
+        await _reply(update, _hint_box(
+            "🌍 IP তথ্য", ["8.8.8.8", "example.com", "1.1.1.1"]),
+            markup=back_keyboard())
+        return
+    host = extract_host(context.args[0])
+    if not (is_valid_domain(host) or is_valid_ip(host)):
+        await _reply(update, _hint_box(
+            "🌍 IP তথ্য", ["8.8.8.8", "example.com", "1.1.1.1"]),
+            markup=back_keyboard())
+        return
+    result = await _run_blocking(ip_info, host)
+    save_result("ipinfo", host, result)
+    if result.get("error"):
+        await _reply(update, tg_box(f"❌ IP তথ্য — {host}", [
+            result["error"],
+        ]), markup=back_keyboard())
+        return
+    flag = result.get("flag") or ""
+    lines = [
+        f"IP: {result['ip']}",
+        f"Country: {flag} {result.get('country') or 'পাওয়া যায়নি'}",
+        f"Region: {result.get('region') or 'পাওয়া যায়নি'}",
+        f"City: {result.get('city') or 'পাওয়া যায়নি'}",
+        f"ISP: {result.get('isp') or 'পাওয়া যায়নি'}",
+        f"Org: {result.get('org') or 'পাওয়া যায়নি'}",
+        f"ASN: {result.get('asn') or 'পাওয়া যায়নি'}",
+        f"Timezone: {result.get('timezone') or 'পাওয়া যায়নি'}",
+    ]
+    lat, lon = result.get("latitude"), result.get("longitude")
+    if lat is not None and lon is not None:
+        lines.append(f"Location: {lat}, {lon}")
+    await _reply(update, tg_box(f"🌍 IP তথ্য — {result['ip']}", lines),
+                 markup=back_keyboard())
+
+
 async def scrape_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle /scrape <url>: metadata + article text, saved as files."""
     if (err := _rate_limited(update)) is not None:
         await _reply(update, err)
         return
     if not context.args:
-        await _reply(update, "Usage: `/scrape https://example.com`")
+        await _reply(update, _hint_box(
+            "📰 Scrape Page",
+            ["https://example.com", "http://example.com", "example.com"]),
+            markup=back_keyboard())
         return
-    url = context.args[0]
-    if not is_valid_url(url):
-        await _reply(update, "❌ Invalid URL (must start with http:// or https://).")
+    url = normalize_url_input(context.args[0])
+    if not url:
+        await _reply(update, _hint_box(
+            "📰 Scrape Page",
+            ["https://example.com", "http://example.com", "example.com"]),
+            markup=back_keyboard())
         return
     result = await _run_blocking(scrape_url, url)
     if result.get("error"):
-        await _reply(update, f"❌ {result['error']}")
+        await _reply(update, tg_box("❌ Scrape Page", [
+            f"URL: {url}",
+            "",
+            result["error"],
+        ]), markup=back_keyboard())
         return
     save_result("scrape", url, result)
     slug = slugify(url.replace("https://", "").replace("http://", ""))
@@ -503,7 +825,7 @@ async def scrape_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         SETTINGS.export_dir / f"scrape_{slug}.md",
     )
     await _reply(update, tg_box("📰 Scraped page", [
-        f"Title: {result['title'] or '—'}",
+        f"Title: {result['title'] or 'পাওয়া যায়নি'}",
         f"Links: {result['link_count']}  ·  Words: {result['word_count']}",
         "",
         f"Saved: {json_path.name}",
@@ -512,25 +834,81 @@ async def scrape_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
 
 
 async def osint_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handle /osint <username>: public profile existence check."""
+    """Handle /osint <username>: public profile existence check (400+ sites)."""
     if (err := _rate_limited(update)) is not None:
         await _reply(update, err)
         return
     if not context.args:
-        await _reply(update, "Usage: `/osint someusername`")
+        await _reply(update, _hint_box(
+            "🧑‍💻 OSINT", ["someusername", "@someusername"]),
+            markup=back_keyboard())
         return
-    username = context.args[0]
+    username = normalize_username_input(context.args[0])
     if not is_valid_username(username):
-        await _reply(update, "❌ Invalid username (letters, digits, _ . - only).")
+        await _reply(update, _hint_box(
+            "🧑‍💻 OSINT", ["someusername", "@someusername"]),
+            markup=back_keyboard())
         return
-    await _reply(update, f"🔎 Checking public profiles for `{username}`…")
-    result = await _run_blocking(username_osint, username)
+    progress_msg = await update.message.reply_text(
+        f"🔎 Checking public profiles for `{username}`…",
+        parse_mode="Markdown",
+    )
+
+    async def _progress(done: int, total: int) -> None:
+        try:
+            await progress_msg.edit_text(
+                f"🔎 চেক করা হচ্ছে… {done}/{total} টি সাইট",
+                parse_mode="Markdown",
+            )
+        except Exception as exc:  # noqa: BLE001 — progress edits are best-effort
+            log.debug("OSINT progress edit failed: %s", exc)
+
+    result = await username_osint_async(username, on_progress=_progress)
     save_result("osint", username, result)
-    found = result["found"]
-    lines = [f"Found on {result['found_count']} of {result['checked']} sites", ""]
-    lines += [f"✅ {f['site']}: {f['url']}" for f in found] or ["No public profiles found."]
+    display = dict(result)
+    display["found"] = result["found"][:MAX_OSINT_SHOWN]
+    lines = osint_summary_lines(display)
+    if len(result["found"]) > MAX_OSINT_SHOWN:
+        lines.append(
+            f"…আরও {len(result['found']) - MAX_OSINT_SHOWN} টি প্রোফাইল আছে")
+    if result.get("skipped"):
+        lines.append(f"ℹ️ {result['skipped']} টি সাইট এই ইউজারনেমের "
+                     "ফরম্যাট সমর্থন করে না")
+    if result.get("timed_out"):
+        lines.append("⏱️ সময় শেষ — কিছু সাইট চেক করা হয়নি")
     await _reply(update, tg_box(f"🧑‍💻 OSINT — {username}", lines),
                  markup=back_keyboard())
+
+
+async def password_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /password [length]: strong local password (offline)."""
+    if (err := _rate_limited(update)) is not None:
+        await _reply(update, err)
+        return
+    length = DEFAULT_LENGTH
+    if context.args:
+        match = re.search(r"\d+", context.args[0])
+        if not match or not MIN_LENGTH <= int(match.group()) <= MAX_LENGTH:
+            await _reply(update, _hint_box(
+                "🔐 পাসওয়ার্ড", ["16", "24", "32"]),
+                markup=back_keyboard())
+            return
+        length = int(match.group())
+    result = await _run_blocking(generate_password, length)
+    if result.get("error"):
+        await _reply(update, tg_box("❌ পাসওয়ার্ড", [result["error"]]),
+                     markup=back_keyboard())
+        return
+    save_result("password", f"len-{length}", {"length": length})
+    await _reply(update, tg_box("🔐 তোমার পাসওয়ার্ড", [
+        result["password"],
+        "",
+        f"Length: {result['length']} অক্ষর",
+        f"Entropy: {result['entropy_bits']} bits",
+        "",
+        "⚠️ কাউকে শেয়ার করো না —",
+        "নিরাপদ জায়গায় সংরক্ষণ করো।",
+    ]), markup=back_keyboard())
 
 
 async def export_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -554,7 +932,11 @@ async def monitor_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await _reply(update, err)
         return
     if not context.args:
-        await _reply(update, "Usage: `/monitor add <url>` · `/monitor list` · `/monitor remove <url>`")
+        await _reply(update, _hint_box(
+            "📡 Monitor",
+            ["/monitor add https://example.com", "/monitor list",
+             "/monitor remove https://example.com"]),
+            markup=back_keyboard())
         return
     action = context.args[0].lower()
     if action == "list":
@@ -567,9 +949,11 @@ async def monitor_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
                          markup=back_keyboard())
         return
     if action == "add" and len(context.args) == 2:
-        url = context.args[1]
-        if not is_valid_url(url):
-            await _reply(update, "❌ Invalid URL.")
+        url = normalize_url_input(context.args[1])
+        if not url:
+            await _reply(update, _hint_box(
+                "📡 Monitor", ["https://example.com", "example.com"]),
+                markup=back_keyboard())
             return
         if url in MONITOR_URLS:
             await _reply(update, f"`{url}` is already monitored.")
@@ -581,7 +965,7 @@ async def monitor_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         ]), markup=back_keyboard())
         return
     if action == "remove" and len(context.args) == 2:
-        url = context.args[1]
+        url = normalize_url_input(context.args[1]) or context.args[1]
         if url in MONITOR_URLS:
             MONITOR_URLS.remove(url)
             await _reply(update, tg_box("📡 Monitor", [f"Stopped monitoring {url}."]),
@@ -589,7 +973,11 @@ async def monitor_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         else:
             await _reply(update, f"`{url}` is not in the monitor list.")
         return
-    await _reply(update, "Usage: `/monitor add <url>` · `/monitor list` · `/monitor remove <url>`")
+    await _reply(update, _hint_box(
+        "📡 Monitor",
+        ["/monitor add https://example.com", "/monitor list",
+         "/monitor remove https://example.com"]),
+        markup=back_keyboard())
 
 
 # Tool key -> slash-command handler, used by the button flow in on_text.
@@ -598,6 +986,9 @@ _TOOL_HANDLERS = {
     "ssl": ssl_cmd,
     "headers": headers_cmd,
     "port": port_cmd,
+    "ping": ping_cmd,
+    "ipinfo": ipinfo_cmd,
     "scrape": scrape_cmd,
     "osint": osint_cmd,
+    "password": password_cmd,
 }

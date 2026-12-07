@@ -8,6 +8,9 @@ Dual mode:
     python main.py --ssl example.com
     python main.py --headers https://example.com
     python main.py --port example.com 443
+    python main.py --ping example.com 443
+    python main.py --ipinfo 8.8.8.8
+    python main.py --password [length]
     python main.py --scrape https://example.com
     python main.py --osint someuser
     python main.py --export              Export stored results
@@ -30,12 +33,16 @@ from core.validate import (
     is_valid_domain,
     is_valid_ip,
     is_valid_port,
-    is_valid_url,
     is_valid_username,
     normalize_domain,
+    normalize_url_input,
+    normalize_username_input,
 )
 from modules.headers import headers_check
+from modules.ipinfo import ip_info
 from modules.osint import domain_osint, username_osint
+from modules.password import DEFAULT_LENGTH, generate_password
+from modules.pingcheck import ping_check
 from modules.portcheck import AUTHORIZED_USE_NOTICE, port_check
 from modules.scraper import scrape_url
 from modules.sslcheck import ssl_check
@@ -130,8 +137,9 @@ def cmd_ssl(domain: str) -> int:
 
 def cmd_headers(url: str) -> int:
     """HTTP security-headers check for one URL."""
-    if not is_valid_url(url):
-        return _fail("Invalid URL (must start with http:// or https://).")
+    url = normalize_url_input(url)
+    if url is None:
+        return _fail("Invalid URL (e.g. example.com or https://example.com).")
     result = headers_check(url)
     save_result("headers", url, result)
     if result.get("error"):
@@ -175,8 +183,9 @@ def cmd_port(host: str, port: int) -> int:
 
 def cmd_scrape(url: str) -> int:
     """Scrape a public page and save JSON + Markdown exports."""
-    if not is_valid_url(url):
-        return _fail("Invalid URL (must start with http:// or https://).")
+    url = normalize_url_input(url)
+    if url is None:
+        return _fail("Invalid URL (e.g. example.com or https://example.com).")
     result = scrape_url(url)
     if result.get("error"):
         return _fail(str(result["error"]))
@@ -204,17 +213,91 @@ def cmd_scrape(url: str) -> int:
 
 
 def cmd_osint(username: str) -> int:
-    """Public-profile existence check for a username."""
+    """Public-profile existence check for a username (400+ sites)."""
+    username = normalize_username_input(username)
     if not is_valid_username(username):
         return _fail("Invalid username (letters, digits, _ . - only).")
     console.print(f"[cyan]Checking public profiles for {username}…[/cyan]")
     result = username_osint(username)
     save_result("osint", username, result)
-    print_list_table(
-        f"OSINT — {username} ({result['found_count']}/{result['checked']} found)",
-        ["Site", "Status", "URL"],
-        [[r["site"], r["status"], r["url"]] for r in result["results"]],
+    found = result["found"]
+    if found:
+        print_list_table(
+            f"OSINT — {username} ({result['found_count']}/{result['checked']} found)",
+            ["Site", "Status", "URL"],
+            [[r["site"], r["status"], r["url"]] for r in found],
+        )
+    else:
+        console.print("[yellow]No public profiles found.[/yellow]")
+    console.print(
+        f"[dim]Checked {result['checked']} sites · "
+        f"found {result['found_count']} · "
+        f"unknown {result.get('unknown_count', 0)} · "
+        f"skipped {result.get('skipped', 0)}"
+        + (" · timed out (partial results)" if result.get("timed_out") else "")
+        + "[/dim]"
     )
+    return 0
+
+
+def cmd_ping(host: str, port: int) -> int:
+    """TCP latency probe: min/avg/max + packet loss."""
+    from core.validate import parse_host_port
+
+    parsed = parse_host_port(f"{host} {port}")
+    if parsed is None:
+        return _fail("Invalid host/port. Try: --ping example.com 443")
+    host, port = parsed
+    console.print(f"[yellow]⚠️  {AUTHORIZED_USE_NOTICE}[/yellow]")
+    result = ping_check(host, port)
+    save_result("ping", f"{host}:{port}", result)
+    if result.get("error"):
+        return _fail(str(result["error"]))
+    state = "REACHABLE" if result["reachable"] else "UNREACHABLE"
+    colour = "green" if result["reachable"] else "red"
+    print_result_panel(
+        f"Ping {result['host']}:{result['port']} — {state}",
+        f"IP: {result['ip']}  ·  Service: {result['service']}\n"
+        f"Sent: {result['sent']}  ·  Received: {result['received']}  ·  "
+        f"Loss: {result['loss_percent']}%\n"
+        f"Min: {result['min_ms']} ms  ·  Avg: {result['avg_ms']} ms  ·  "
+        f"Max: {result['max_ms']} ms",
+        style=colour,
+    )
+    return 0
+
+
+def cmd_ipinfo(target: str) -> int:
+    """IP geolocation + network info for an IP or domain."""
+    result = ip_info(target)
+    save_result("ipinfo", target, result)
+    if result.get("error"):
+        return _fail(str(result["error"]))
+    print_kv_table(f"IP তথ্য — {result['ip']}", {
+        "Country": f"{result.get('flag') or ''} {result.get('country') or '—'}".strip(),
+        "Region": result.get("region") or "—",
+        "City": result.get("city") or "—",
+        "ISP": result.get("isp") or "—",
+        "Org": result.get("org") or "—",
+        "ASN": result.get("asn") or "—",
+        "Timezone": result.get("timezone") or "—",
+    })
+    return 0
+
+
+def cmd_password(length: int = DEFAULT_LENGTH) -> int:
+    """Generate a strong local password (offline)."""
+    result = generate_password(length)
+    if result.get("error"):
+        return _fail(str(result["error"]))
+    print_result_panel(
+        "🔐 Your password (offline, never sent anywhere)",
+        f"{result['password']}\n"
+        f"Length: {result['length']} chars  ·  "
+        f"Entropy: {result['entropy_bits']} bits",
+        style="green",
+    )
+    console.print("[yellow]⚠️  Don't share it — store it somewhere safe.[/yellow]")
     return 0
 
 
@@ -377,6 +460,13 @@ def build_parser() -> argparse.ArgumentParser:
                         help="HTTP security-headers check for a URL")
     parser.add_argument("--port", nargs=2, metavar=("HOST", "PORT"),
                         help="Authorized port check: --port example.com 443")
+    parser.add_argument("--ping", nargs=2, metavar=("HOST", "PORT"),
+                        help="TCP latency probe: --ping example.com 443")
+    parser.add_argument("--ipinfo", metavar="IP|DOMAIN",
+                        help="IP geolocation + network info")
+    parser.add_argument("--password", nargs="?", const=DEFAULT_LENGTH,
+                        type=int, metavar="LENGTH",
+                        help="Generate a strong password (default 16 chars)")
     parser.add_argument("--scrape", metavar="URL",
                         help="Scrape a public web page (metadata + text)")
     parser.add_argument("--osint", metavar="USERNAME",
@@ -422,6 +512,20 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError:
             return _fail("Invalid port (1-65535).")
         return cmd_port(host, port)
+    if args.ping:
+        print_banner()
+        host, port_raw = args.ping
+        try:
+            port = int(port_raw)
+        except ValueError:
+            return _fail("Invalid port (1-65535).")
+        return cmd_ping(host, port)
+    if args.ipinfo:
+        print_banner()
+        return cmd_ipinfo(args.ipinfo)
+    if args.password is not None:
+        print_banner()
+        return cmd_password(args.password)
     if args.scrape:
         print_banner()
         return cmd_scrape(args.scrape)

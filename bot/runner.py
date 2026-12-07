@@ -23,10 +23,14 @@ from bot.handlers import (
     check_cmd,
     export_cmd,
     headers_cmd,
+    help_cmd,
+    ipinfo_cmd,
     monitor_cmd,
     on_button,
     on_text,
     osint_cmd,
+    password_cmd,
+    ping_cmd,
     port_cmd,
     scrape_cmd,
     ssl_cmd,
@@ -69,12 +73,16 @@ async def run_bot() -> None:
     start_health_server()
     app = Application.builder().token(token).build()
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("help", help_cmd))
     app.add_handler(CommandHandler("check", check_cmd))
     app.add_handler(CommandHandler("ssl", ssl_cmd))
     app.add_handler(CommandHandler("headers", headers_cmd))
     app.add_handler(CommandHandler("port", port_cmd))
+    app.add_handler(CommandHandler("ping", ping_cmd))
+    app.add_handler(CommandHandler("ipinfo", ipinfo_cmd))
     app.add_handler(CommandHandler("scrape", scrape_cmd))
     app.add_handler(CommandHandler("osint", osint_cmd))
+    app.add_handler(CommandHandler("password", password_cmd))
     app.add_handler(CommandHandler("export", export_cmd))
     app.add_handler(CommandHandler("monitor", monitor_cmd))
     # Button menu (no slash commands needed) + plain-text tool input.

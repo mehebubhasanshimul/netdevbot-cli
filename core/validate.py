@@ -97,6 +97,118 @@ def is_private_target(host: str) -> bool:
         return host.lower() in {"localhost", "0.0.0.0"}
 
 
+def extract_host(text: str) -> str:
+    """Bare host from a domain, a URL, ``host:port`` or ``host/path`` input.
+
+    Strips scheme, ``www.``, path / query / fragment, port and trailing
+    dots. ``http://baike.baidu.com`` -> ``baike.baidu.com``.
+    """
+    raw = (text or "").strip().lower()
+    for prefix in ("https://", "http://"):
+        if raw.startswith(prefix):
+            raw = raw[len(prefix):]
+            break
+    raw = raw.split("/")[0].split("?")[0].split("#")[0]
+    raw = raw.removeprefix("www.")
+    if raw.startswith("["):  # IPv6 literal, maybe [::1]:port
+        end = raw.find("]")
+        if end != -1:
+            return raw[1:end]
+        return raw
+    if raw.count(":") == 1:
+        raw = raw.split(":")[0]
+    return raw.rstrip(".")
+
+
+def normalize_url_input(text: str) -> str | None:
+    """Full http(s) URL from a URL or a bare domain; None if unusable.
+
+    ``example.com`` -> ``https://example.com``; a full URL is kept as-is.
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    if "://" not in raw:
+        raw = "https://" + raw
+    if not is_valid_url(raw):
+        return None
+    return raw
+
+
+def parse_host_port(text: str) -> tuple[str, int] | None:
+    """Parse ``host port``, ``host:port``, a URL or a bare host.
+
+    Default port: 443 for https / no scheme, 80 for http.
+    Returns ``(host, port)`` or None when the input cannot be parsed.
+    """
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    parts = raw.split()
+    if len(parts) > 2:
+        return None
+    low = raw.lower()
+    scheme = (
+        "https" if low.startswith("https://")
+        else "http" if low.startswith("http://")
+        else ""
+    )
+    if len(parts) == 2:
+        host = extract_host(parts[0])
+        if not is_valid_port(parts[1]):
+            return None
+        if not (is_valid_domain(host) or is_valid_ip(host)):
+            return None
+        return host, int(parts[1])
+
+    token = parts[0]
+    body = token
+    for prefix in ("https://", "http://"):
+        if body.lower().startswith(prefix):
+            body = body[len(prefix):]
+            break
+    body = body.split("/")[0].split("?")[0].split("#")[0]
+    port: int | None = None
+    if body.startswith("["):  # [ipv6] or [ipv6]:port
+        end = body.find("]")
+        if end == -1:
+            return None
+        host = body[1:end]
+        rest = body[end + 1:]
+        if rest.startswith(":"):
+            if not is_valid_port(rest[1:]):
+                return None
+            port = int(rest[1:])
+    elif body.count(":") == 1:
+        host, port_raw = body.split(":")
+        if not is_valid_port(port_raw):
+            return None
+        port = int(port_raw)
+    else:
+        host = body
+    host = extract_host(host)
+    if not (is_valid_domain(host) or is_valid_ip(host)):
+        return None
+    if port is None:
+        port = 80 if scheme == "http" else 443
+    return host, port
+
+
+def normalize_username_input(text: str) -> str:
+    """Username from ``@name``, a profile URL or a bare name."""
+    raw = (text or "").strip()
+    low = raw.lower()
+    for prefix in ("https://", "http://"):
+        if low.startswith(prefix):
+            raw = raw[len(prefix):]
+            break
+    if "/" in raw:
+        segments = [p for p in raw.split("/") if p]
+        raw = segments[-1] if segments else raw
+    raw = raw.split("?")[0].split("#")[0].strip().lstrip("@")
+    return raw
+
+
 def service_name(port: int) -> str:
     """Best-known service label for a port number."""
     return COMMON_PORTS.get(port, "unknown")
