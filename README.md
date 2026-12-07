@@ -1,0 +1,184 @@
+# NetDevBot-CLI 🛡️🤖
+
+**A professional, lightweight, modular CLI & Telegram Bot toolkit for defensive network diagnostics, OSINT research and developer utilities — built to run smoothly in Termux (Android) and on any Linux machine.**
+
+> 👨‍💻 **Developed by MEHEBUB HASAN SHIMUL**
+
+![Python](https://img.shields.io/badge/Python-3.10%2B-blue)
+![License](https://img.shields.io/badge/License-MIT-green)
+![Termux](https://img.shields.io/badge/Termux-Ready-brightgreen)
+
+---
+
+## ✨ What it does
+
+### 1. Network, Defensive Security & OSINT Diagnostics
+- **Domain / IP info** — DNS records (A, AAAA, MX, TXT, NS, CNAME, SOA) via `dnspython`, plus WHOIS via raw socket (port 43, no extra dependency).
+- **HTTP security headers check** — grades HSTS, CSP, X-Frame-Options and more, with a score.
+- **SSL certificate expiry checker** — issuer, validity window, days remaining, `valid / expiring_soon / expired` status.
+- **Authorized port / service availability checker** — single lightweight TCP connect, with an authorized-use warning. No ranges, no payloads.
+- **Public OSINT collector** — username public-profile existence check across ~17 major sites (GitHub, GitLab, Reddit, YouTube, TikTok, Instagram, X, Twitch, Spotify, Steam, Pinterest, Medium, Telegram, LinkedIn, Hacker News, Dribbble, Behance) + domain metadata aggregator (DNS + WHOIS + SSL + headers in one document).
+
+### 2. Developer Utilities
+- **Clean web metadata / article scraper** — `httpx` + `BeautifulSoup4`: title, meta tags, headings, links, readable article text. Exports to **JSON / CSV / Markdown**.
+- **Local storage & reports** — SQLite + JSON storage, Markdown report generator. All data stays on your device.
+- **Environment & config validator** — `.env` based config, input validation (domain / URL / IP / username / port) and per-user rate limiting.
+
+### 3. Telegram Bot Controller & Alert System
+- Run the **exact same modules remotely** via bot commands: `/check`, `/ssl`, `/headers`, `/port`, `/scrape`, `/osint`, `/export`, `/monitor`.
+- **Automated uptime monitor** — watches your websites and sends an instant Telegram alert when one goes down or comes back online.
+
+---
+
+## 📁 Project structure
+
+```
+NetDevBot-CLI/
+├── main.py                  # Entry point: --cli / --bot / one-shot flags
+├── core/
+│   ├── __init__.py
+│   ├── config.py            # .env settings (no hardcoded secrets)
+│   ├── validate.py          # domain / URL / IP / username / port validation
+│   └── ratelimit.py         # per-user sliding-window rate limiter
+├── modules/
+│   ├── __init__.py
+│   ├── dnsinfo.py           # DNS records + WHOIS (raw socket, port 43)
+│   ├── sslcheck.py          # SSL/TLS certificate expiry
+│   ├── headers.py           # HTTP security headers check
+│   ├── portcheck.py         # authorized port availability checker
+│   ├── osint.py             # username profile check + domain aggregator
+│   ├── scraper.py           # web metadata / article scraper
+│   ├── storage.py           # SQLite + JSON storage, report generator
+│   └── monitor.py           # async uptime monitor
+├── bot/
+│   ├── __init__.py
+│   ├── handlers.py          # /start /check /ssl /headers /port /scrape /osint /export /monitor
+│   └── runner.py            # bot startup + background monitor loop
+├── utils/
+│   ├── __init__.py
+│   ├── output.py            # Rich UI, banner, JSON/CSV/Markdown export
+│   └── logger.py            # logging setup
+├── tests/
+│   └── test_validate.py     # pytest unit tests
+├── exports/                 # generated JSON / Markdown / SQLite (git-ignored)
+├── .env.example             # copy to .env and fill in your values
+├── requirements.txt
+├── .gitignore
+├── LICENSE                  # MIT
+└── .github/workflows/lint.yml
+```
+
+---
+
+## 📲 Installation — Termux (Android)
+
+```bash
+pkg update
+pkg install python git
+git clone https://github.com/mehebubhasanshimul/NetDevBot-CLI.git
+cd NetDevBot-CLI
+pip install -r requirements.txt
+cp .env.example .env
+```
+
+Then edit `.env` and add your Telegram bot token (get one from **@BotFather** on Telegram):
+
+```bash
+nano .env
+# TELEGRAM_BOT_TOKEN=123456789:AAxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+# TELEGRAM_CHAT_ID=123456789        # optional, for monitor alerts
+```
+
+### Installation — Linux / PC
+
+```bash
+git clone https://github.com/mehebubhasanshimul/NetDevBot-CLI.git
+cd NetDevBot-CLI
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env
+```
+
+---
+
+## 🚀 Usage
+
+### Interactive CLI menu (Rich UI)
+
+A hacker-style ASCII skull banner (green/cyan, dependency-free) opens the
+app, and the tools are shown in a categorized Rich table — **Network &
+Security Diagnostics**, **Developer Utilities & Scraper**, and **Telegram
+Bot & Monitor** — each with a number, icon and short description.
+
+```bash
+python main.py --cli
+```
+
+### One-shot commands
+
+```bash
+python main.py --check example.com          # DNS + WHOIS + SSL + headers
+python main.py --ssl example.com            # SSL certificate expiry
+python main.py --headers https://example.com
+python main.py --port example.com 443       # authorized port check
+python main.py --scrape https://example.com   # metadata + article text
+python main.py --osint someusername         # public profile check
+python main.py --export                     # JSON dump + Markdown report
+python main.py --help
+```
+
+### Telegram bot mode
+
+```bash
+python main.py --bot
+```
+
+Bot commands:
+
+| Command | Description |
+|---|---|
+| `/start` | Welcome + command list |
+| `/check example.com` | DNS records + WHOIS |
+| `/ssl example.com` | SSL certificate expiry |
+| `/headers https://example.com` | Security headers score |
+| `/port example.com 443` | Authorized port check |
+| `/scrape https://example.com` | Scrape page, save JSON + Markdown |
+| `/osint someusername` | Public profile existence check |
+| `/export` | Export stored results |
+| `/monitor add https://example.com` | Watch a site for downtime |
+| `/monitor list` | Show watched sites |
+| `/monitor remove https://example.com` | Stop watching a site |
+
+---
+
+## 🧪 Tests
+
+```bash
+pytest -v
+python -m compileall -q .
+```
+
+---
+
+## ⚠️ Ethical usage & disclaimer
+
+**NetDevBot-CLI is a defensive diagnostics toolkit. Use it only on targets you own or have explicit written permission to test.**
+
+- ❌ Do **not** scan, probe or test systems without authorization — unauthorized scanning is illegal in many jurisdictions.
+- ❌ Do **not** use this tool for attacks, harassment, stalking, doxxing, credential theft or any harmful activity.
+- ✅ Use it for **your own** websites, learning cybersecurity, bug-bounty programs **within their written scope**, and legitimate OSINT research on **public** data only.
+- The author is not responsible for misuse of this software.
+
+---
+
+## 👨‍💻 Developer
+
+**MEHEBUB HASAN SHIMUL** — Cyber Team Help (CTH), Bangladesh
+
+- GitHub: https://github.com/mehebubhasanshimul
+- Portfolio: https://mehebubhasanshimul-official-portfol.vercel.app
+
+## 📄 License
+
+MIT License — see [LICENSE](LICENSE).
