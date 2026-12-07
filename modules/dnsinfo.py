@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import socket
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import dns.exception
@@ -21,34 +22,83 @@ RECORD_TYPES = ["A", "AAAA", "MX", "TXT", "NS", "CNAME", "SOA"]
 WHOIS_TIMEOUT = 10.0
 _IANA_WHOIS = "whois.iana.org"
 _WHOIS_SERVER_RE = re.compile(r"^whois:\s*(\S+)", re.IGNORECASE | re.MULTILINE)
+# Public resolvers used as a fallback when the system resolver fails —
+# on Termux / mobile data the system resolver is often broken or blocked,
+# which used to make every record silently come back empty.
+_PUBLIC_NAMESERVERS = ["8.8.8.8", "1.1.1.1", "9.9.9.9"]
 
 
-def _query_records(domain: str, rtype: str) -> list[str]:
-    """Return the record values for one DNS type, or [] on failure."""
-    try:
-        resolver = dns.resolver.Resolver()
-        resolver.lifetime = SETTINGS.request_timeout
-        answers = resolver.resolve(domain, rtype)
-        return sorted(str(r) for r in answers)
-    except (dns.resolver.NoAnswer, dns.resolver.NXDOMAIN,
-            dns.resolver.NoNameservers, dns.exception.Timeout) as exc:
-        log.debug("DNS %s %s failed: %s", rtype, domain, exc)
-        return []
-    except Exception as exc:  # noqa: BLE001 — defensive: never crash the CLI on DNS errors
-        log.warning("DNS %s %s unexpected error: %s", rtype, domain, exc)
-        return []
+def _make_resolver(public: bool) -> dns.resolver.Resolver:
+    """Build a resolver: system config, or public nameservers as fallback."""
+    resolver = dns.resolver.Resolver(configure=not public)
+    if public:
+        resolver.nameservers = list(_PUBLIC_NAMESERVERS)
+    resolver.lifetime = min(SETTINGS.request_timeout, 5.0)
+    return resolver
+
+
+def _query_records(domain: str, rtype: str) -> tuple[list[str], str | None]:
+    """Return (record values, error).
+
+    ``error`` is None when the query worked — even when the domain simply
+    has no records of that type. Tries system resolver (UDP), then public
+    resolvers (UDP, then TCP) before giving up.
+    """
+    last_error: str | None = None
+    attempts = [False, True]  # system resolver first, public fallback second
+    for public in attempts:
+        try:
+            resolver = _make_resolver(public)
+        except Exception as exc:  # noqa: BLE001 — e.g. missing resolv.conf
+            last_error = str(exc) or exc.__class__.__name__
+            continue
+        for tcp in (False, True):
+            try:
+                answers = resolver.resolve(domain, rtype, tcp=tcp)
+                return sorted(str(r) for r in answers), None
+            except dns.resolver.NoAnswer:
+                return [], None
+            except dns.resolver.NXDOMAIN:
+                return [], "NXDOMAIN"
+            except (dns.exception.Timeout, dns.resolver.NoNameservers,
+                    OSError) as exc:
+                last_error = str(exc) or exc.__class__.__name__
+                continue
+            except Exception as exc:  # noqa: BLE001 — never crash on DNS
+                last_error = str(exc) or exc.__class__.__name__
+                continue
+    return [], last_error
 
 
 def dns_lookup(domain: str) -> dict[str, Any]:
     """Look up common DNS records for ``domain``.
 
-    Returns ``{"domain": ..., "records": {...}, "error": ... | None}``.
+    Record types are queried in parallel. Returns
+    ``{"domain": ..., "records": {...}, "error": ... | None}`` — ``error``
+    is set when every type failed (network/DNS blocked) or the domain
+    does not exist, instead of silently returning empty records.
     """
     domain = normalize_domain(domain)
     if not is_valid_domain(domain):
         return {"domain": domain, "records": {}, "error": "Invalid domain name."}
-    records = {rtype: _query_records(domain, rtype) for rtype in RECORD_TYPES}
-    return {"domain": domain, "records": records, "error": None}
+    with ThreadPoolExecutor(max_workers=len(RECORD_TYPES)) as pool:
+        results = dict(zip(
+            RECORD_TYPES,
+            pool.map(lambda rt: _query_records(domain, rt), RECORD_TYPES),
+        ))
+    records = {rtype: values for rtype, (values, _) in results.items()}
+    errors = {rtype: err for rtype, (_, err) in results.items() if err}
+    error: str | None = None
+    if all(not v for v in records.values()) and errors:
+        first = next(iter(errors.values()))
+        if first == "NXDOMAIN":
+            error = "Domain does not exist (NXDOMAIN)."
+        else:
+            error = (
+                f"DNS lookup failed ({first}). Check the connection — "
+                "on mobile data try Wi-Fi."
+            )
+    return {"domain": domain, "records": records, "error": error}
 
 
 def _whois_query(server: str, query: str) -> str:
