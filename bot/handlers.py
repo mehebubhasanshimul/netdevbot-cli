@@ -7,6 +7,11 @@ handlers are rate-limited per user and validate input first.
 Presentation: every result is rendered in a professional monospace
 "glass box" (``tg_box``) with the developer credit in the footer, and
 /start plays a short animated boot sequence by editing one message.
+
+No typing needed: /start shows an inline button menu. Tapping a tool
+button asks for the target (just type the domain / URL / username —
+no slash command), and the result comes back in a box with a
+"Back to Menu" button. ``on_button`` / ``on_text`` implement that flow.
 """
 
 from __future__ import annotations
@@ -14,10 +19,10 @@ from __future__ import annotations
 import asyncio
 import textwrap
 
-from telegram import Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import ContextTypes
 
-from core.config import AUTHOR, PROJECT_NAME, SETTINGS, VERSION
+from core.config import PROJECT_NAME, SETTINGS, VERSION
 from core.ratelimit import BOT_LIMITER
 from core.validate import (
     is_valid_domain,
@@ -34,6 +39,7 @@ from modules.portcheck import AUTHORIZED_USE_NOTICE, port_check
 from modules.scraper import scrape_url
 from modules.sslcheck import ssl_check
 from modules.storage import export_all_json, generate_report, save_result
+from utils.logger import log
 from utils.output import export_json, export_markdown, slugify, utc_now_iso
 
 CREDIT_NAME = "MEHEBUB HASAN SHIMUL"
@@ -84,6 +90,9 @@ def welcome_box() -> str:
         "🛡️ Network diagnostics, OSINT &",
         "developer utilities — from Telegram.",
         "",
+        "👇 নিচের বাটন চাপলেই চলবে —",
+        "কমান্ড টাইপ করতে হবে না।",
+        "",
         "/check <domain> — DNS + WHOIS",
         "/ssl <domain> — SSL expiry",
         "/headers <url> — security headers",
@@ -91,15 +100,94 @@ def welcome_box() -> str:
         "/scrape <url> — page metadata",
         "/osint <username> — profile check",
         "/export — export saved results",
-        "/monitor add <url> — watch a site",
-        "/monitor list — watched sites",
-        "/monitor remove <url> — unwatch",
+        "/monitor — watch sites for downtime",
         "",
         "⚠️ Authorized & educational use",
         "only. Check only targets you own",
         "or have permission to test.",
     ])
 
+
+# ---------------------------------------------------------------------------
+# Inline button menu (no slash commands needed)
+# ---------------------------------------------------------------------------
+
+def main_menu_keyboard() -> InlineKeyboardMarkup:
+    """Main menu: every tool as a tappable button."""
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🔍 Check Domain", callback_data="menu:check"),
+         InlineKeyboardButton("🔒 SSL Check", callback_data="menu:ssl")],
+        [InlineKeyboardButton("🛡️ Headers", callback_data="menu:headers"),
+         InlineKeyboardButton("🔌 Port Check", callback_data="menu:port")],
+        [InlineKeyboardButton("📰 Scrape Page", callback_data="menu:scrape"),
+         InlineKeyboardButton("🧑‍💻 OSINT", callback_data="menu:osint")],
+        [InlineKeyboardButton("📦 Export", callback_data="menu:export"),
+         InlineKeyboardButton("📡 Monitor", callback_data="menu:monitor")],
+        [InlineKeyboardButton("👨‍💻 Developer", callback_data="menu:developer")],
+    ])
+
+
+def back_keyboard() -> InlineKeyboardMarkup:
+    """Single 'Back to Menu' button, attached under every result."""
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("⬅️ Back to Menu", callback_data="menu:main")]
+    ])
+
+
+def monitor_menu_keyboard() -> InlineKeyboardMarkup:
+    """Monitor submenu: list / add / remove / back."""
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("📡 List Sites", callback_data="monitor:list"),
+         InlineKeyboardButton("➕ Add Site", callback_data="monitor:add")],
+        [InlineKeyboardButton("➖ Remove Site", callback_data="monitor:remove")],
+        [InlineKeyboardButton("⬅️ Back to Menu", callback_data="menu:main")],
+    ])
+
+
+def developer_keyboard() -> InlineKeyboardMarkup:
+    """Developer card links + back button."""
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("🌐 BD Automated Tools",
+                              url="https://bd-automated-tools.vercel.app"),
+         InlineKeyboardButton("💻 GitHub",
+                              url="https://github.com/mehebubhasanshimul/netdevbot-cli")],
+        [InlineKeyboardButton("👤 Portfolio",
+                              url="https://mehebubhasanshimul-official-portfol.vercel.app"),
+         InlineKeyboardButton("💬 WhatsApp",
+                              url="https://wa.me/8801859877524")],
+        [InlineKeyboardButton("⬅️ Back to Menu", callback_data="menu:main")],
+    ])
+
+
+def developer_card() -> str:
+    """Developer / about card, in the same box style as results."""
+    return tg_box("👨‍💻 Developer", [
+        "MEHEBUB HASAN SHIMUL",
+        "CYBER TEAM HELP",
+        "",
+        "🛍️ Shibnath Telecom — Chakmirpur,",
+        "Daulatpur, Manikganj",
+        "🛠️ 170+ automation tools, live bots",
+        "& security projects.",
+        "",
+        "📩 WhatsApp: +880 1859-877524",
+        "🌐 All live projects are linked",
+        "in the buttons below.",
+    ])
+
+
+# Tool key -> prompt shown after tapping its button. The user then just
+# types the target (domain / URL / username) — no slash command.
+PROMPTS = {
+    "check": "🔍 *Check Domain*\n\nডোমেইন লিখো (যেমন: `example.com`)",
+    "ssl": "🔒 *SSL Check*\n\nডোমেইন লিখো (যেমন: `example.com`)",
+    "headers": "🛡️ *Security Headers*\n\nURL লিখো (যেমন: `https://example.com`)",
+    "port": "🔌 *Port Check*\n\nহোস্ট আর পোর্ট লিখো (যেমন: `example.com 443`)",
+    "scrape": "📰 *Scrape Page*\n\nURL লিখো (যেমন: `https://example.com`)",
+    "osint": "🧑‍💻 *OSINT*\n\nইউজারনেম লিখো (যেমন: `someusername`)",
+    "monitor_add": "📡 *Monitor — Add Site*\n\nURL লিখো (যেমন: `https://example.com`)",
+    "monitor_remove": "📡 *Monitor — Remove Site*\n\nURL লিখো (যেমন: `https://example.com`)",
+}
 
 MONITOR_URLS: list[str] = list(SETTINGS.monitor_urls)
 
@@ -113,8 +201,11 @@ def _rate_limited(update: Update) -> str | None:
     return f"⏳ Too many requests. Please wait about {wait}s and try again."
 
 
-async def _reply(update: Update, text: str) -> None:
-    await update.message.reply_text(text, parse_mode="Markdown")
+async def _reply(update: Update, text: str,
+                 markup: InlineKeyboardMarkup | None = None) -> None:
+    await update.message.reply_text(
+        text, parse_mode="Markdown", reply_markup=markup
+    )
 
 
 async def _run_blocking(func, *args):
@@ -123,7 +214,7 @@ async def _run_blocking(func, *args):
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handle /start: animated boot sequence, then the welcome box."""
+    """Handle /start: animated boot sequence, then welcome box + menu."""
     msg = await update.message.reply_text(
         WELCOME_FRAMES[0], parse_mode="Markdown"
     )
@@ -135,9 +226,131 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
             break
     await asyncio.sleep(0.4)
     try:
-        await msg.edit_text(welcome_box(), parse_mode="Markdown")
+        await msg.edit_text(
+            welcome_box(), parse_mode="Markdown",
+            reply_markup=main_menu_keyboard(),
+        )
     except Exception:  # noqa: BLE001 — fall back to a fresh message
-        await _reply(update, welcome_box())
+        await _reply(update, welcome_box(), markup=main_menu_keyboard())
+
+
+async def on_button(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle every inline-button tap (menu, monitor, developer, back)."""
+    query = update.callback_query
+    await query.answer()
+    data = query.data or ""
+
+    async def edit(text: str, markup: InlineKeyboardMarkup | None = None) -> None:
+        await query.edit_message_text(
+            text, parse_mode="Markdown", reply_markup=markup
+        )
+
+    if data == "menu:main":
+        context.user_data.pop("awaiting", None)
+        await edit(welcome_box(), main_menu_keyboard())
+        return
+    if data == "menu:developer":
+        context.user_data.pop("awaiting", None)
+        await edit(developer_card(), developer_keyboard())
+        return
+    if data == "menu:monitor":
+        context.user_data.pop("awaiting", None)
+        lines = ["📡 *Monitor*", ""]
+        lines += [f"• {u}" for u in MONITOR_URLS] or ["No sites monitored yet."]
+        await edit("\n".join(lines), monitor_menu_keyboard())
+        return
+    if data == "monitor:list":
+        lines = ["📡 *Monitored sites:*", ""]
+        lines += [f"• {u}" for u in MONITOR_URLS] or ["No sites monitored yet."]
+        await edit("\n".join(lines), monitor_menu_keyboard())
+        return
+    if data in ("menu:export",):
+        context.user_data.pop("awaiting", None)
+        json_path = export_all_json()
+        report_path = generate_report()
+        await edit(tg_box("📦 Export ready", [
+            f"JSON: {json_path.name}",
+            f"Report: {report_path.name}",
+            "",
+            f"Exported at {utc_now_iso()}",
+        ]), back_keyboard())
+        return
+    if data in ("monitor:add", "monitor:remove"):
+        key = "monitor_add" if data == "monitor:add" else "monitor_remove"
+        context.user_data["awaiting"] = key
+        await edit(PROMPTS[key], back_keyboard())
+        return
+    if data.startswith("menu:"):
+        tool = data.split(":", 1)[1]
+        if tool in PROMPTS:
+            context.user_data["awaiting"] = tool
+            await edit(PROMPTS[tool], back_keyboard())
+        return
+
+
+async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle plain text: the target for the tool chosen via button."""
+    tool = context.user_data.get("awaiting")
+    if not tool:
+        await _reply(
+            update,
+            "👇 কমান্ড টাইপ করতে হবে না — নিচের বাটন থেকে টুল বেছে নাও।",
+            markup=main_menu_keyboard(),
+        )
+        return
+    text = (update.message.text or "").strip()
+    if not text:
+        return
+    context.user_data.pop("awaiting", None)
+
+    # Monitor add/remove are instant local ops — no working animation.
+    if tool in ("monitor_add", "monitor_remove"):
+        if not is_valid_url(text):
+            await _reply(update, "❌ Invalid URL.")
+            return
+        if tool == "monitor_add":
+            if text in MONITOR_URLS:
+                await _reply(update, f"`{text}` is already monitored.")
+                return
+            MONITOR_URLS.append(text)
+            await _reply(update, tg_box("📡 Monitor", [
+                f"Now monitoring {text}",
+                f"Checks every {SETTINGS.monitor_interval}s.",
+            ]), markup=back_keyboard())
+        else:
+            if text in MONITOR_URLS:
+                MONITOR_URLS.remove(text)
+                await _reply(update, tg_box(
+                    "📡 Monitor", [f"Stopped monitoring {text}."]),
+                    markup=back_keyboard())
+            else:
+                await _reply(update, f"`{text}` is not in the monitor list.")
+        return
+
+    # Diagnostic tools: short animated "working" message, then the result.
+    handler = _TOOL_HANDLERS.get(tool)
+    if handler is None:
+        await _reply(update, "❌ Unknown tool. Pick one from the menu.",
+                     markup=main_menu_keyboard())
+        return
+    working = await update.message.reply_text(
+        "⚙️ *Working…*\n\n▓░░░░░░░░░ 10%", parse_mode="Markdown"
+    )
+    try:
+        await asyncio.sleep(0.4)
+        try:
+            await working.edit_text(
+                "⚙️ *Working…*\n\n▓▓▓▓▓▓░░░░ 60%", parse_mode="Markdown"
+            )
+        except Exception as exc:  # noqa: BLE001 — animation is best-effort
+            log.debug("Working-animation edit failed: %s", exc)
+        context.args = text.split()
+        await handler(update, context)
+    finally:
+        try:
+            await working.delete()
+        except Exception as exc:  # noqa: BLE001 — message may already be gone
+            log.debug("Working-message delete failed: %s", exc)
 
 
 async def check_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -168,7 +381,8 @@ async def check_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     if whois.get("error"):
         lines.append("")
         lines.append(f"⚠️ {whois['error']}")
-    await _reply(update, tg_box(f"🔍 DNS + WHOIS — {domain}", lines))
+    await _reply(update, tg_box(f"🔍 DNS + WHOIS — {domain}", lines),
+                 markup=back_keyboard())
 
 
 async def ssl_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -197,7 +411,7 @@ async def ssl_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"Valid until: {result['not_after']}",
         f"Days remaining: {result['days_remaining']}",
         f"SANs: {', '.join(result['san']) or '—'}",
-    ]))
+    ]), markup=back_keyboard())
 
 
 async def headers_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -224,7 +438,8 @@ async def headers_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
     for header, info in result["headers"].items():
         mark = "✅" if info["present"] else "❌"
         lines.append(f"{mark} {header}")
-    await _reply(update, tg_box(f"🛡️ Security headers", lines))
+    await _reply(update, tg_box("🛡️ Security headers", lines),
+                 markup=back_keyboard())
 
 
 async def port_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -254,7 +469,7 @@ async def port_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
         f"Latency: {result['latency_ms']} ms",
         "",
         AUTHORIZED_USE_NOTICE,
-    ]))
+    ]), markup=back_keyboard())
 
 
 async def scrape_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -293,7 +508,7 @@ async def scrape_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         "",
         f"Saved: {json_path.name}",
         f"and {md_path.name} in exports/",
-    ]))
+    ]), markup=back_keyboard())
 
 
 async def osint_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -314,7 +529,8 @@ async def osint_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     found = result["found"]
     lines = [f"Found on {result['found_count']} of {result['checked']} sites", ""]
     lines += [f"✅ {f['site']}: {f['url']}" for f in found] or ["No public profiles found."]
-    await _reply(update, tg_box(f"🧑‍💻 OSINT — {username}", lines))
+    await _reply(update, tg_box(f"🧑‍💻 OSINT — {username}", lines),
+                 markup=back_keyboard())
 
 
 async def export_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -329,7 +545,7 @@ async def export_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None
         f"Report: {report_path.name}",
         "",
         f"Exported at {utc_now_iso()}",
-    ]))
+    ]), markup=back_keyboard())
 
 
 async def monitor_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -347,7 +563,8 @@ async def monitor_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         else:
             lines = ["Monitored sites:", ""]
             lines += [f"• {u}" for u in MONITOR_URLS]
-            await _reply(update, tg_box("📡 Monitor", lines))
+            await _reply(update, tg_box("📡 Monitor", lines),
+                         markup=back_keyboard())
         return
     if action == "add" and len(context.args) == 2:
         url = context.args[1]
@@ -361,14 +578,26 @@ async def monitor_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> Non
         await _reply(update, tg_box("📡 Monitor", [
             f"Now monitoring {url}",
             f"Checks every {SETTINGS.monitor_interval}s.",
-        ]))
+        ]), markup=back_keyboard())
         return
     if action == "remove" and len(context.args) == 2:
         url = context.args[1]
         if url in MONITOR_URLS:
             MONITOR_URLS.remove(url)
-            await _reply(update, tg_box("📡 Monitor", [f"Stopped monitoring {url}."]))
+            await _reply(update, tg_box("📡 Monitor", [f"Stopped monitoring {url}."]),
+                         markup=back_keyboard())
         else:
             await _reply(update, f"`{url}` is not in the monitor list.")
         return
     await _reply(update, "Usage: `/monitor add <url>` · `/monitor list` · `/monitor remove <url>`")
+
+
+# Tool key -> slash-command handler, used by the button flow in on_text.
+_TOOL_HANDLERS = {
+    "check": check_cmd,
+    "ssl": ssl_cmd,
+    "headers": headers_cmd,
+    "port": port_cmd,
+    "scrape": scrape_cmd,
+    "osint": osint_cmd,
+}

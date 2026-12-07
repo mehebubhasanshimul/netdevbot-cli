@@ -16,7 +16,6 @@ import dns.resolver
 
 from core.config import SETTINGS
 from core.validate import is_valid_domain, normalize_domain
-from utils.logger import log
 
 RECORD_TYPES = ["A", "AAAA", "MX", "TXT", "NS", "CNAME", "SOA"]
 WHOIS_TIMEOUT = 10.0

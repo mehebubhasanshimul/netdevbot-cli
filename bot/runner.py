@@ -10,7 +10,13 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
-from telegram.ext import Application, CommandHandler
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    MessageHandler,
+    filters,
+)
 
 from bot.handlers import (
     MONITOR_URLS,
@@ -18,6 +24,8 @@ from bot.handlers import (
     export_cmd,
     headers_cmd,
     monitor_cmd,
+    on_button,
+    on_text,
     osint_cmd,
     port_cmd,
     scrape_cmd,
@@ -69,6 +77,9 @@ async def run_bot() -> None:
     app.add_handler(CommandHandler("osint", osint_cmd))
     app.add_handler(CommandHandler("export", export_cmd))
     app.add_handler(CommandHandler("monitor", monitor_cmd))
+    # Button menu (no slash commands needed) + plain-text tool input.
+    app.add_handler(CallbackQueryHandler(on_button))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
 
     monitor = UptimeMonitor(MONITOR_URLS)
 

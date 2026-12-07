@@ -134,11 +134,15 @@ python main.py --help
 python main.py --bot
 ```
 
-Bot commands:
+**No typing needed:** `/start` shows an inline button menu — tap a tool,
+then just type the domain / URL / username (no slash command). Every result
+comes back in a professional box with the developer credit, plus a
+"⬅️ Back to Menu" button. A 👨‍💻 Developer button shows the developer card
+with links to the live projects. Slash commands still work too:
 
 | Command | Description |
 |---|---|
-| `/start` | Welcome + command list |
+| `/start` | Animated welcome + button menu |
 | `/check example.com` | DNS records + WHOIS |
 | `/ssl example.com` | SSL certificate expiry |
 | `/headers https://example.com` | Security headers score |

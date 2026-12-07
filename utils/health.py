@@ -22,7 +22,7 @@ from utils.logger import log
 class _HealthHandler(BaseHTTPRequestHandler):
     """Respond 200 OK to health probes; 404 to anything else."""
 
-    def do_GET(self) -> None:  # noqa: N802 — stdlib handler naming
+    def do_GET(self) -> None:
         if self.path in ("/", "/health", "/healthz"):
             body = json.dumps({"status": "ok", "service": "netdevbot-cli"}).encode()
             self.send_response(200)
