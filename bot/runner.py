@@ -26,6 +26,7 @@ from bot.handlers import (
 )
 from core.config import SETTINGS
 from modules.monitor import UptimeMonitor
+from utils.health import start_health_server
 from utils.logger import log
 
 
@@ -55,6 +56,9 @@ async def run_bot() -> None:
             "TELEGRAM_BOT_TOKEN is not set. Copy .env.example to .env "
             "and add your bot token first."
         )
+    # Health endpoint (GET / and /health) so a hosted deploy can be pinged
+    # by a 3rd-party cron job to stay awake on a free plan. Harmless locally.
+    start_health_server()
     app = Application.builder().token(token).build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("check", check_cmd))

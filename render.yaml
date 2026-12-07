@@ -1,17 +1,33 @@
-# NetDevBot-CLI on Render — 24/7 Telegram bot (background worker)
-# Import this repo as a Blueprint in Render, or create a Background Worker manually.
-# IMPORTANT: set TELEGRAM_BOT_TOKEN in the Render dashboard (Environment tab) —
-# never commit the token to GitHub. The interactive CLI (--cli) stays on Termux;
-# only the bot (--bot) runs here.
+# NetDevBot-CLI on Render — 24/7 Telegram bot (FREE plan, kept awake by ping)
+# HOW IT WORKS: the bot polls Telegram, so it needs a process that stays up.
+# Render has NO free background worker — free instances exist only for WEB
+# services, which sleep after ~15 min without inbound traffic. So the bot
+# runs as a web service AND serves a health endpoint (GET / and /health,
+# see utils/health.py). A 3rd-party cron job (cron-job.org / UptimeRobot)
+# pings the public URL every 5 minutes, which counts as inbound traffic
+# and keeps the free instance awake. One awake service uses ~744 of the
+# 750 free instance hours per month, so keep only this one awake.
+# SETUP: push this file to GitHub, then in Render: New → Blueprint → pick
+# the netdevbot-cli repo → set the Environment variables below (never commit
+# secrets to GitHub; never paste the token in chat — set it in the Render
+# dashboard). The interactive CLI (--cli) stays on Termux; only the bot
+# (--bot) runs here.
 services:
-  - type: worker
+  - type: web
     name: netdevbot-cli
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
     startCommand: python main.py --bot
+    healthCheckPath: /health
     envVars:
       - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: TELEGRAM_CHAT_ID
+        sync: false
+      - key: MONITOR_INTERVAL
+        value: "300"
+      - key: MONITOR_URLS
         sync: false
       - key: PYTHONUNBUFFERED
         value: "1"
