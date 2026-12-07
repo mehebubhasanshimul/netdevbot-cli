@@ -1,10 +1,8 @@
-# NetDevBot-CLI — Termux-friendly dependencies only (pure Python / light wheels)
+# NetDevBot-CLI — runtime dependencies ONLY (Termux-friendly, pure Python wheels)
+# Dev tools (pytest, ruff) live in requirements-dev.txt — they need Rust and do NOT install on Termux.
 httpx>=0.27,<1.0
 beautifulsoup4>=4.12
 rich>=13.0
 python-dotenv>=1.0
 dnspython>=2.6
 python-telegram-bot>=20.0,<22
-# Development / testing
-pytest>=8.0
-ruff>=0.4
