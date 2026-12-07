@@ -1,0 +1,17 @@
+# NetDevBot-CLI on Render — 24/7 Telegram bot (background worker)
+# Import this repo as a Blueprint in Render, or create a Background Worker manually.
+# IMPORTANT: set TELEGRAM_BOT_TOKEN in the Render dashboard (Environment tab) —
+# never commit the token to GitHub. The interactive CLI (--cli) stays on Termux;
+# only the bot (--bot) runs here.
+services:
+  - type: worker
+    name: netdevbot-cli
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: python main.py --bot
+    envVars:
+      - key: TELEGRAM_BOT_TOKEN
+        sync: false
+      - key: PYTHONUNBUFFERED
+        value: "1"
