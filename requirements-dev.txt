@@ -1,0 +1,5 @@
+# NetDevBot-CLI — development / testing ONLY (PC, CI, GitHub Actions — NOT Termux)
+# These need a Rust toolchain to build and will fail on Termux. Do not install them on Android.
+-r requirements.txt
+pytest>=8.0
+ruff>=0.4
