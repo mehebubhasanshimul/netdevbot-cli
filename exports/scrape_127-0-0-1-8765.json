@@ -1,0 +1,26 @@
+{
+  "url": "http://127.0.0.1:8765/",
+  "status_code": 200,
+  "title": "Test Page — NetDevBot",
+  "description": "A local test page for the scraper.",
+  "meta": {
+    "description": "A local test page for the scraper."
+  },
+  "headings": {
+    "h1": [
+      "Hello NetDevBot"
+    ],
+    "h2": [],
+    "h3": []
+  },
+  "links": [
+    {
+      "text": "Example link",
+      "href": "https://example.com"
+    }
+  ],
+  "link_count": 1,
+  "text": "This is a test paragraph for scraping.",
+  "word_count": 7,
+  "error": null
+}
