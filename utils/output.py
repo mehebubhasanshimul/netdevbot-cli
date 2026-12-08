@@ -42,8 +42,13 @@ or do not have explicit written permission to test.[/yellow]
 """
 
 
-def print_banner() -> None:
-    """Print the CLI banner."""
+def print_banner(full: bool = False) -> None:
+    """Print the compact banner, or the full Cyber Lab dashboard."""
+    if full:
+        from utils.theme import render_cyber_lab
+
+        render_cyber_lab(console)
+        return
     console.print(BANNER)
 
 

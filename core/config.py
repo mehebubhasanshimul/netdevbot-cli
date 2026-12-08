@@ -53,6 +53,6 @@ class Settings:
 
 
 SETTINGS = Settings.load()
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 AUTHOR = "MEHEBUB HASAN SHIMUL"
 PROJECT_NAME = "NetDevBot-CLI"

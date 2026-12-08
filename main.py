@@ -3,6 +3,9 @@
 
 Dual mode:
     python main.py --cli                 Interactive Rich terminal menu
+    python main.py --theme               Cyber Lab Matrix dashboard + system info
+    python main.py --install-termux-theme
+                                         Install Termux colours, prompt + extra keys
     python main.py --bot                 Telegram bot + uptime monitor
     python main.py --check example.com   One-shot diagnostics
     python main.py --ssl example.com
@@ -310,6 +313,24 @@ def cmd_export() -> int:
     return 0
 
 
+def cmd_install_termux_theme() -> int:
+    """Install the optional Cyber Lab colours, prompt and extra keys."""
+    from utils.theme import install_termux_theme
+
+    try:
+        paths = install_termux_theme()
+    except OSError as exc:
+        return _fail(f"Could not install Termux theme: {exc}")
+    console.print("[green]✅ Cyber Lab Termux theme installed.[/green]")
+    for label, path in paths.items():
+        console.print(f"[cyan]{label}:[/cyan] {path}")
+    console.print(
+        "[yellow]Run `termux-reload-settings`, then restart Termux. "
+        "If bash is missing, run `pkg install bash` first.[/yellow]"
+    )
+    return 0
+
+
 # ---------------------------------------------------------------------------
 # Interactive Rich menu
 # ---------------------------------------------------------------------------
@@ -337,8 +358,14 @@ MENU_GROUPS: list[tuple[str, list[tuple[str, str, str, str, str | None, object]]
         ("6", "📦", "Export stored results",
          "JSON dump + Markdown report of saved checks", None, cmd_export),
     ]),
+    ("🟢  Cyber Lab Theme", [
+        ("7", "🟢", "Cyber Lab dashboard",
+         "Matrix hooded banner + live system info", "theme", None),
+        ("8", "🎨", "Install Termux theme",
+         "Black/green colours, prompt + extra keys", "install-theme", None),
+    ]),
     ("🤖  Telegram Bot & Monitor", [
-        ("7", "🤖", "Start Telegram bot",
+        ("9", "🤖", "Start Telegram bot",
          "Bot listener + uptime monitor with alerts", "bot", None),
         ("0", "🚪", "Exit", "Quit NetDevBot-CLI", None, None),
     ]),
@@ -394,7 +421,7 @@ def _render_menu() -> None:
 
 def interactive_menu() -> int:
     """Loop the Rich interactive menu until the user exits."""
-    print_banner()
+    print_banner(full=True)
     while True:
         _render_menu()
         try:
@@ -424,6 +451,18 @@ def interactive_menu() -> int:
                 host = Prompt.ask("Host")
                 port = IntPrompt.ask("Port", default=443)
                 cmd_port(host, port)
+            elif kind == "theme":
+                print_banner(full=True)
+            elif kind == "install-theme":
+                answer = Prompt.ask(
+                    "Install Cyber Lab colours, prompt and extra keys?",
+                    choices=["y", "n"],
+                    default="n",
+                )
+                if answer == "y":
+                    cmd_install_termux_theme()
+                else:
+                    console.print("[yellow]Theme install cancelled.[/yellow]")
             elif kind == "bot":
                 _start_bot_from_menu()
             else:
@@ -450,6 +489,10 @@ def build_parser() -> argparse.ArgumentParser:
                         version=f"NetDevBot-CLI {VERSION}")
     parser.add_argument("--cli", action="store_true",
                         help="Interactive Rich terminal menu")
+    parser.add_argument("--theme", "--sysinfo", action="store_true",
+                        help="Show the Cyber Lab Matrix dashboard + system info")
+    parser.add_argument("--install-termux-theme", action="store_true",
+                        help="Install Termux colours, prompt and extra keys")
     parser.add_argument("--bot", action="store_true",
                         help="Run the Telegram bot + uptime monitor")
     parser.add_argument("--check", metavar="DOMAIN",
@@ -478,6 +521,12 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.theme:
+        print_banner(full=True)
+        return 0
+    if args.install_termux_theme:
+        print_banner(full=True)
+        return cmd_install_termux_theme()
     if args.bot:
         if not SETTINGS.telegram_bot_token:
             return _fail(

@@ -33,6 +33,10 @@
 - **Public bot** — anyone can use it; there is no channel-join or share gate.
 - **Automated uptime monitor** — watches your websites and sends an instant Telegram alert when one goes down or comes back online.
 
+### 4. Cyber Lab Matrix Termux Theme
+- **Hooded Matrix dashboard** — black/green ASCII banner, `MEHEBUB@Termux:~$` prompt, live OS / Termux / kernel / uptime / shell / CPU / RAM / storage / network panel, ethical-hacking tagline and tools/modules status.
+- **Optional Termux installer** — writes black/green colours, the Cyber Lab prompt and the `[ESC] [CTRL] [ALT] [HOME] [END] [PGUP] [PGDN]` extra-keys row, with backups and idempotent updates.
+
 ---
 
 ## 📁 Project structure
@@ -66,6 +70,7 @@ NetDevBot-CLI/
 ├── utils/
 │   ├── __init__.py
 │   ├── output.py            # Rich UI, banner, JSON/CSV/Markdown export
+│   ├── theme.py             # Cyber Lab Matrix dashboard + Termux theme installer
 │   └── logger.py            # logging setup
 ├── tests/
 │   └── test_validate.py     # pytest unit tests
@@ -115,14 +120,29 @@ cp .env.example .env
 
 ### Interactive CLI menu (Rich UI)
 
-A hacker-style ASCII skull banner (green/cyan, dependency-free) opens the
-app, and the tools are shown in a categorized Rich table — **Network &
-Security Diagnostics**, **Developer Utilities & Scraper**, and **Telegram
-Bot & Monitor** — each with a number, icon and short description.
+A black/green Cyber Lab Matrix dashboard opens the app: hooded ASCII art,
+`MEHEBUB@Termux:~$` prompt, live system information, and the tools shown in a
+categorized Rich table — **Network & Security Diagnostics**, **Developer
+Utilities & Scraper**, **Cyber Lab Theme**, and **Telegram Bot & Monitor** —
+each with a number, icon and short description.
 
 ```bash
 python main.py --cli
 ```
+
+### Cyber Lab theme
+
+Preview the dashboard, or install the matching Termux colours, prompt and
+extra-keys row:
+
+```bash
+python main.py --theme
+python main.py --install-termux-theme
+termux-reload-settings
+```
+
+Then restart Termux. If you see a `.../usr/bin/bash: No such file or directory`
+error, install bash first with `pkg install bash`.
 
 ### One-shot commands
 
