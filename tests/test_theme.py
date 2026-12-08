@@ -6,6 +6,7 @@ from rich.console import Console
 
 from utils.theme import (
     EXTRA_KEYS_LINE,
+    HOODED_MATRIX_ART,
     THEME_MARKER_START,
     SystemInfo,
     collect_system_info,
@@ -39,6 +40,15 @@ def test_collect_system_info_has_dashboard_fields():
     assert info.cpu
     assert info.modules.endswith("Active")
     assert "@" in info.prompt
+
+
+def test_hooded_matrix_art_is_human_bust_sized_for_termux():
+    lines = HOODED_MATRIX_ART.splitlines()
+    assert len(lines) >= 30
+    assert max(len(line) for line in lines) <= 72
+    # Face shadow with eyes, plus broad shoulders near the bottom.
+    assert "$$      $$" in HOODED_MATRIX_ART
+    assert lines[-1].count("$") >= 55
 
 
 def test_render_cyber_lab_contains_theme_features():
