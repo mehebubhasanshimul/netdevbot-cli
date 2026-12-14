@@ -46,6 +46,7 @@ from core.validate import (
     parse_host_port,
 )
 from modules.dnsinfo import dns_lookup, whois_lookup
+from modules.hashutil import hash_text
 from modules.headers import headers_check
 from modules.ipinfo import ip_info
 from modules.osint import osint_summary_lines, username_osint_async
@@ -122,6 +123,7 @@ def welcome_box() -> str:
         "🔌 Port · 📶 Ping · 🌍 IP তথ্য",
         "🧰 ইউটিলিটি",
         "📰 Scrape · 🧑‍💻 OSINT · 🔐 পাসওয়ার্ড",
+        "🔑 Hash · অফলাইন চেকসাম",
         "📦 Export · 📡 Monitor",
         "🤖 বট",
         "📣 শেয়ার · ❓ হেল্প",
@@ -135,6 +137,7 @@ def welcome_box() -> str:
         "/scrape <url> — page metadata",
         "/osint <username> — 400+ sites",
         "/password [length] — strong password",
+        "/hash <text> — MD5/SHA hash",
         "/export — export saved results",
         "/monitor — watch sites for downtime",
         "/help — how to use this bot",
@@ -171,6 +174,7 @@ def help_card() -> str:
         "📰 Scrape — পেজের তথ্য",
         "🧑‍💻 OSINT — ৪০০+ সাইটে ইউজারনেম",
         "🔐 পাসওয়ার্ড — শক্তিশালী পাসওয়ার্ড",
+        "🔑 Hash — টেক্সটের MD5/SHA চেকসাম",
         "📦 Export — রেজাল্ট ডাউনলোড",
         "📡 Monitor — সাইট ডাউন হলে অ্যালার্ট",
         "",
@@ -197,9 +201,10 @@ def main_menu_keyboard() -> InlineKeyboardMarkup:
         [InlineKeyboardButton("📰 Scrape Page", callback_data="menu:scrape"),
          InlineKeyboardButton("🧑‍💻 OSINT", callback_data="menu:osint")],
         [InlineKeyboardButton("🔐 পাসওয়ার্ড", callback_data="menu:password"),
-         InlineKeyboardButton("📦 Export", callback_data="menu:export")],
-        [InlineKeyboardButton("📡 Monitor", callback_data="menu:monitor"),
-         InlineKeyboardButton("❓ হেল্প", callback_data="menu:help")],
+         InlineKeyboardButton("🔑 Hash", callback_data="menu:hash")],
+        [InlineKeyboardButton("📦 Export", callback_data="menu:export"),
+         InlineKeyboardButton("📡 Monitor", callback_data="menu:monitor")],
+        [InlineKeyboardButton("❓ হেল্প", callback_data="menu:help")],
         # 🤖 Bot
         [InlineKeyboardButton("📣 বট শেয়ার করো", callback_data="menu:share")],
         [InlineKeyboardButton("👨‍💻 Developer", callback_data="menu:developer")],
@@ -267,6 +272,7 @@ PROMPTS = {
     "scrape": "📰 *Scrape Page*\n\nURL লিখো (যেমন: `https://example.com`)",
     "osint": "🧑‍💻 *OSINT*\n\nইউজারনেম লিখো (যেমন: `someusername` / `@someusername`)",
     "password": "🔐 *পাসওয়ার্ড জেনারেটর*\n\nকত অক্ষর চাই? (যেমন: `16` — ৪ থেকে ৬৪)",
+    "hash": "🔑 *Hash জেনারেটর*\n\nযে টেক্সটের হ্যাশ চাই সেটা লিখো (MD5/SHA-1/SHA-256/SHA-512 আসবে)",
     "monitor_add": "📡 *Monitor — Add Site*\n\nURL লিখো (যেমন: `https://example.com`)",
     "monitor_remove": "📡 *Monitor — Remove Site*\n\nURL লিখো (যেমন: `https://example.com`)",
 }
@@ -342,6 +348,8 @@ def normalize_button_input(tool: str, text: str) -> tuple[list[str] | None, list
         if match and MIN_LENGTH <= int(match.group()) <= MAX_LENGTH:
             return [match.group()], None
         return None, ["16", "24", "32"]
+    if tool == "hash":
+        return [text], None
     if tool in ("monitor_add", "monitor_remove"):
         url = normalize_url_input(text)
         if url:
@@ -911,6 +919,33 @@ async def password_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     ]), markup=back_keyboard())
 
 
+async def hash_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /hash <text>: offline MD5/SHA digests. Input is never stored."""
+    if (err := _rate_limited(update)) is not None:
+        await _reply(update, err)
+        return
+    text = " ".join(context.args or []).strip()
+    if not text:
+        await _reply(update, _hint_box(
+            "🔑 Hash", ["/hash hello", "/hash বাংলাদেশ"]),
+            markup=back_keyboard())
+        return
+    result = await _run_blocking(hash_text, text)
+    if result.get("error"):
+        await _reply(update, tg_box("❌ Hash", [result["error"]]),
+                     markup=back_keyboard())
+        return
+    save_result("hash", f"len-{result['length']}", {"length": result["length"]})
+    lines = []
+    for name, digest in result["digests"].items():
+        lines += [f"{name.upper()}:", digest, ""]
+    lines += ["ℹ️ MD5/SHA-1 শুধু চেকসাম",
+              "মেলানোর জন্য — নিরাপত্তায়",
+              "SHA-256 ব্যবহার করো।"]
+    await _reply(update, tg_box("🔑 Hash (অফলাইন)", lines),
+                 markup=back_keyboard())
+
+
 async def export_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle /export: dump stored results as JSON + Markdown report."""
     if (err := _rate_limited(update)) is not None:
@@ -991,4 +1026,5 @@ _TOOL_HANDLERS = {
     "scrape": scrape_cmd,
     "osint": osint_cmd,
     "password": password_cmd,
+    "hash": hash_cmd,
 }

@@ -21,6 +21,7 @@
 - **Ping probe** — TCP latency to a host:port (min/avg/max + packet loss, several attempts).
 - **IP geolocation** — country, city, ISP, ASN and timezone via ipwho.is (keyless).
 - **Password generator** — strong local passwords, fully offline (nothing leaves the device).
+- **Hash generator** — MD5 / SHA-1 / SHA-256 / SHA-512 digests of any text (incl. Bengali), fully offline; the input text is never stored. CLI `--hash "text"`, bot `/hash <text>` or the 🔑 Hash button. (v1.2.0)
 
 ### 2. Developer Utilities
 - **Clean web metadata / article scraper** — `httpx` + `BeautifulSoup4`: title, meta tags, headings, links, readable article text. Exports to **JSON / CSV / Markdown**.
@@ -58,6 +59,7 @@ NetDevBot-CLI/
 │   ├── pingcheck.py         # TCP latency probe (min/avg/max + loss)
 │   ├── ipinfo.py            # IP geolocation via ipwho.is (keyless)
 │   ├── password.py          # offline strong password generator
+│   ├── hashutil.py          # offline MD5/SHA text hash generator
 │   ├── osint.py             # username profile check (400+ sites) + domain aggregator
 │   ├── osint_sites.json     # 478 public profile URL templates (sherlock-project, MIT)
 │   ├── scraper.py           # web metadata / article scraper

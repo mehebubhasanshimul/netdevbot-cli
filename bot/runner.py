@@ -22,6 +22,7 @@ from bot.handlers import (
     MONITOR_URLS,
     check_cmd,
     export_cmd,
+    hash_cmd,
     headers_cmd,
     help_cmd,
     ipinfo_cmd,
@@ -83,6 +84,7 @@ async def run_bot() -> None:
     app.add_handler(CommandHandler("scrape", scrape_cmd))
     app.add_handler(CommandHandler("osint", osint_cmd))
     app.add_handler(CommandHandler("password", password_cmd))
+    app.add_handler(CommandHandler("hash", hash_cmd))
     app.add_handler(CommandHandler("export", export_cmd))
     app.add_handler(CommandHandler("monitor", monitor_cmd))
     # Button menu (no slash commands needed) + plain-text tool input.

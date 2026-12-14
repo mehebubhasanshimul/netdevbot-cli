@@ -14,6 +14,7 @@ Dual mode:
     python main.py --ping example.com 443
     python main.py --ipinfo 8.8.8.8
     python main.py --password [length]
+    python main.py --hash "some text"
     python main.py --scrape https://example.com
     python main.py --osint someuser
     python main.py --export              Export stored results
@@ -41,6 +42,7 @@ from core.validate import (
     normalize_url_input,
     normalize_username_input,
 )
+from modules.hashutil import hash_text
 from modules.headers import headers_check
 from modules.ipinfo import ip_info
 from modules.osint import domain_osint, username_osint
@@ -304,6 +306,21 @@ def cmd_password(length: int = DEFAULT_LENGTH) -> int:
     return 0
 
 
+def cmd_hash(text: str) -> int:
+    """MD5/SHA-1/SHA-256/SHA-512 digests of a text (offline)."""
+    result = hash_text(text)
+    if result.get("error"):
+        return _fail(str(result["error"]))
+    # Never store the input text itself — it may be a password.
+    save_result("hash", f"len-{result['length']}", {"length": result["length"]})
+    print_kv_table("🔑 Hash (offline)", {
+        name.upper(): digest for name, digest in result["digests"].items()
+    })
+    console.print("[dim]MD5/SHA-1 শুধু চেকসাম মেলানোর জন্য — "
+                  "নিরাপত্তার জন্য SHA-256 ব্যবহার করো।[/dim]")
+    return 0
+
+
 def cmd_export() -> int:
     """Export all stored results (JSON + Markdown report)."""
     json_path = export_all_json()
@@ -510,6 +527,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--password", nargs="?", const=DEFAULT_LENGTH,
                         type=int, metavar="LENGTH",
                         help="Generate a strong password (default 16 chars)")
+    parser.add_argument("--hash", metavar="TEXT",
+                        help="MD5/SHA-1/SHA-256/SHA-512 hash of a text (offline)")
     parser.add_argument("--scrape", metavar="URL",
                         help="Scrape a public web page (metadata + text)")
     parser.add_argument("--osint", metavar="USERNAME",
@@ -575,6 +594,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.password is not None:
         print_banner()
         return cmd_password(args.password)
+    if args.hash is not None:
+        print_banner()
+        return cmd_hash(args.hash)
     if args.scrape:
         print_banner()
         return cmd_scrape(args.scrape)
