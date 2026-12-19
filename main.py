@@ -15,6 +15,8 @@ Dual mode:
     python main.py --ipinfo 8.8.8.8
     python main.py --password [length]
     python main.py --hash "some text"
+    python main.py --encode "some text"   Base64 + URL encode (offline)
+    python main.py --decode "aGVsbG8="    Base64 / URL decode (offline)
     python main.py --scrape https://example.com
     python main.py --osint someuser
     python main.py --export              Export stored results
@@ -42,6 +44,7 @@ from core.validate import (
     normalize_url_input,
     normalize_username_input,
 )
+from modules.encodeutil import decode_text, encode_text
 from modules.hashutil import hash_text
 from modules.headers import headers_check
 from modules.ipinfo import ip_info
@@ -321,6 +324,33 @@ def cmd_hash(text: str) -> int:
     return 0
 
 
+def cmd_encode(text: str) -> int:
+    """Base64 + URL-percent encoding of a text (offline)."""
+    result = encode_text(text)
+    if result.get("error"):
+        return _fail(str(result["error"]))
+    save_result("encode", f"len-{result['length']}", {"length": result["length"]})
+    print_kv_table("🔤 Encode (offline)", {
+        "Base64": result["base64"], "URL": result["url"]})
+    console.print("[dim]এনকোডিং মানে এনক্রিপশন নয় — যে কেউ ডিকোড করতে পারে।[/dim]")
+    return 0
+
+
+def cmd_decode(text: str) -> int:
+    """Decode Base64 and/or URL-percent text (offline)."""
+    result = decode_text(text)
+    if result.get("error"):
+        return _fail(str(result["error"]))
+    save_result("decode", f"len-{result['length']}", {"length": result["length"]})
+    rows = {}
+    if result["base64_decoded"] is not None:
+        rows["Base64 →"] = result["base64_decoded"]
+    if result["url_decoded"] is not None:
+        rows["URL →"] = result["url_decoded"]
+    print_kv_table("🔤 Decode (offline)", rows)
+    return 0
+
+
 def cmd_export() -> int:
     """Export all stored results (JSON + Markdown report)."""
     json_path = export_all_json()
@@ -529,6 +559,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="Generate a strong password (default 16 chars)")
     parser.add_argument("--hash", metavar="TEXT",
                         help="MD5/SHA-1/SHA-256/SHA-512 hash of a text (offline)")
+    parser.add_argument("--encode", metavar="TEXT",
+                        help="Base64 + URL encode a text (offline)")
+    parser.add_argument("--decode", metavar="TEXT",
+                        help="Decode Base64 / URL-encoded text (offline)")
     parser.add_argument("--scrape", metavar="URL",
                         help="Scrape a public web page (metadata + text)")
     parser.add_argument("--osint", metavar="USERNAME",
@@ -597,6 +631,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.hash is not None:
         print_banner()
         return cmd_hash(args.hash)
+    if args.encode is not None:
+        print_banner()
+        return cmd_encode(args.encode)
+    if args.decode is not None:
+        print_banner()
+        return cmd_decode(args.decode)
     if args.scrape:
         print_banner()
         return cmd_scrape(args.scrape)

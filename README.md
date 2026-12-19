@@ -21,6 +21,7 @@
 - **Ping probe** — TCP latency to a host:port (min/avg/max + packet loss, several attempts).
 - **IP geolocation** — country, city, ISP, ASN and timezone via ipwho.is (keyless).
 - **Password generator** — strong local passwords, fully offline (nothing leaves the device).
+- **Encode / Decode** — Base64 + URL-percent encode/decode, fully offline (encoding is not encryption). CLI `--encode "text"` / `--decode "aGVsbG8="`, bot `/encode`, `/decode` or the 🔤/🔓 buttons. (v1.3.0)
 - **Hash generator** — MD5 / SHA-1 / SHA-256 / SHA-512 digests of any text (incl. Bengali), fully offline; the input text is never stored. CLI `--hash "text"`, bot `/hash <text>` or the 🔑 Hash button. (v1.2.0)
 
 ### 2. Developer Utilities

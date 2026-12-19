@@ -46,6 +46,7 @@ from core.validate import (
     parse_host_port,
 )
 from modules.dnsinfo import dns_lookup, whois_lookup
+from modules.encodeutil import decode_text, encode_text
 from modules.hashutil import hash_text
 from modules.headers import headers_check
 from modules.ipinfo import ip_info
@@ -138,6 +139,8 @@ def welcome_box() -> str:
         "/osint <username> — 400+ sites",
         "/password [length] — strong password",
         "/hash <text> — MD5/SHA hash",
+        "/encode <text> — Base64/URL encode",
+        "/decode <text> — Base64/URL decode",
         "/export — export saved results",
         "/monitor — watch sites for downtime",
         "/help — how to use this bot",
@@ -202,6 +205,8 @@ def main_menu_keyboard() -> InlineKeyboardMarkup:
          InlineKeyboardButton("🧑‍💻 OSINT", callback_data="menu:osint")],
         [InlineKeyboardButton("🔐 পাসওয়ার্ড", callback_data="menu:password"),
          InlineKeyboardButton("🔑 Hash", callback_data="menu:hash")],
+        [InlineKeyboardButton("🔤 Encode", callback_data="menu:encode"),
+         InlineKeyboardButton("🔓 Decode", callback_data="menu:decode")],
         [InlineKeyboardButton("📦 Export", callback_data="menu:export"),
          InlineKeyboardButton("📡 Monitor", callback_data="menu:monitor")],
         [InlineKeyboardButton("❓ হেল্প", callback_data="menu:help")],
@@ -273,6 +278,8 @@ PROMPTS = {
     "osint": "🧑‍💻 *OSINT*\n\nইউজারনেম লিখো (যেমন: `someusername` / `@someusername`)",
     "password": "🔐 *পাসওয়ার্ড জেনারেটর*\n\nকত অক্ষর চাই? (যেমন: `16` — ৪ থেকে ৬৪)",
     "hash": "🔑 *Hash জেনারেটর*\n\nযে টেক্সটের হ্যাশ চাই সেটা লিখো (MD5/SHA-1/SHA-256/SHA-512 আসবে)",
+    "encode": "🔤 *Encode*\n\nটেক্সট লিখো (Base64 + URL এনকোড আসবে)",
+    "decode": "🔓 *Decode*\n\nBase64 বা URL-এনকোডেড টেক্সট লিখো",
     "monitor_add": "📡 *Monitor — Add Site*\n\nURL লিখো (যেমন: `https://example.com`)",
     "monitor_remove": "📡 *Monitor — Remove Site*\n\nURL লিখো (যেমন: `https://example.com`)",
 }
@@ -348,7 +355,7 @@ def normalize_button_input(tool: str, text: str) -> tuple[list[str] | None, list
         if match and MIN_LENGTH <= int(match.group()) <= MAX_LENGTH:
             return [match.group()], None
         return None, ["16", "24", "32"]
-    if tool == "hash":
+    if tool in ("hash", "encode", "decode"):
         return [text], None
     if tool in ("monitor_add", "monitor_remove"):
         url = normalize_url_input(text)
@@ -946,6 +953,56 @@ async def hash_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
                  markup=back_keyboard())
 
 
+async def encode_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /encode <text>: offline Base64 + URL encoding."""
+    if (err := _rate_limited(update)) is not None:
+        await _reply(update, err)
+        return
+    text = " ".join(context.args or []).strip()
+    if not text:
+        await _reply(update, _hint_box(
+            "🔤 Encode", ["/encode hello", "/encode বাংলাদেশ"]),
+            markup=back_keyboard())
+        return
+    result = await _run_blocking(encode_text, text)
+    if result.get("error"):
+        await _reply(update, tg_box("❌ Encode", [result["error"]]),
+                     markup=back_keyboard())
+        return
+    save_result("encode", f"len-{result['length']}", {"length": result["length"]})
+    await _reply(update, tg_box("🔤 Encode (অফলাইন)", [
+        "Base64:", result["base64"], "", "URL:", result["url"], "",
+        "ℹ️ এনকোডিং মানে এনক্রিপশন নয় —",
+        "যে কেউ ডিকোড করতে পারে।",
+    ]), markup=back_keyboard())
+
+
+async def decode_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handle /decode <text>: offline Base64 / URL decoding."""
+    if (err := _rate_limited(update)) is not None:
+        await _reply(update, err)
+        return
+    text = " ".join(context.args or []).strip()
+    if not text:
+        await _reply(update, _hint_box(
+            "🔓 Decode", ["/decode aGVsbG8="]),
+            markup=back_keyboard())
+        return
+    result = await _run_blocking(decode_text, text)
+    if result.get("error"):
+        await _reply(update, tg_box("❌ Decode", [result["error"]]),
+                     markup=back_keyboard())
+        return
+    save_result("decode", f"len-{result['length']}", {"length": result["length"]})
+    lines = []
+    if result["base64_decoded"] is not None:
+        lines += ["Base64 →", result["base64_decoded"], ""]
+    if result["url_decoded"] is not None:
+        lines += ["URL →", result["url_decoded"]]
+    await _reply(update, tg_box("🔓 Decode (অফলাইন)", lines),
+                 markup=back_keyboard())
+
+
 async def export_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handle /export: dump stored results as JSON + Markdown report."""
     if (err := _rate_limited(update)) is not None:
@@ -1027,4 +1084,6 @@ _TOOL_HANDLERS = {
     "osint": osint_cmd,
     "password": password_cmd,
     "hash": hash_cmd,
+    "encode": encode_cmd,
+    "decode": decode_cmd,
 }
